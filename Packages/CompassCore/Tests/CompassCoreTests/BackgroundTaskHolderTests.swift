@@ -9,7 +9,7 @@ final class BackgroundTaskHolderTests: XCTestCase {
         BackgroundTaskHolder(begin: { tasks.begin($0) }, end: { tasks.end($0) })
     }
 
-    func testHoldsOneTaskAndEndsItOnRelease() {
+    func testHoldsOneTaskAndEndsItOnRelease() async {
         let tasks = FakeBackgroundTasks()
         let holder = makeHolder(tasks)
         XCTAssertTrue(holder.hold())
@@ -21,7 +21,7 @@ final class BackgroundTaskHolderTests: XCTestCase {
         XCTAssertEqual(tasks.ended, tasks.begun)
     }
 
-    func testExpirationEndsTheTaskOnceAndALaterReleaseDoesNothing() {
+    func testExpirationEndsTheTaskOnceAndALaterReleaseDoesNothing() async {
         let tasks = FakeBackgroundTasks()
         let holder = makeHolder(tasks)
         holder.hold()
@@ -33,7 +33,7 @@ final class BackgroundTaskHolderTests: XCTestCase {
         XCTAssertEqual(tasks.ended, [id])
     }
 
-    func testAnEarlierTasksExpirationDoesNotEndTheNextOne() {
+    func testAnEarlierTasksExpirationDoesNotEndTheNextOne() async {
         let tasks = FakeBackgroundTasks()
         let holder = makeHolder(tasks)
         holder.hold()
@@ -45,7 +45,7 @@ final class BackgroundTaskHolderTests: XCTestCase {
         XCTAssertEqual(tasks.ended, [first])
     }
 
-    func testExpiringBeforeBeginReturnsEndsAtOnce() {
+    func testExpiringBeforeBeginReturnsEndsAtOnce() async {
         let tasks = FakeBackgroundTasks()
         tasks.expireAtOnce = true
         let holder = makeHolder(tasks)
@@ -54,7 +54,7 @@ final class BackgroundTaskHolderTests: XCTestCase {
         XCTAssertEqual(tasks.ended, tasks.begun)
     }
 
-    func testARefusedTaskIsNotHeld() {
+    func testARefusedTaskIsNotHeld() async {
         let tasks = FakeBackgroundTasks()
         tasks.refuse = true
         let holder = makeHolder(tasks)
@@ -77,7 +77,7 @@ final class BackgroundWorkTests: XCTestCase {
         BackgroundWork(isActive: { app.active }, begin: { tasks.begin($0) }, end: { tasks.end($0) })
     }
 
-    func testWorkStartedWhileActiveHoldsNothing() {
+    func testWorkStartedWhileActiveHoldsNothing() async {
         let tasks = FakeBackgroundTasks()
         let work = makeWork(tasks, AppState(active: true))
         let push = work.start()
@@ -87,7 +87,7 @@ final class BackgroundWorkTests: XCTestCase {
     }
 
     /// Locking the phone right after an edit: the push begun on entering the background is held until done.
-    func testAPushStartedInTheBackgroundIsHeldUntilItFinishes() {
+    func testAPushStartedInTheBackgroundIsHeldUntilItFinishes() async {
         let tasks = FakeBackgroundTasks()
         let work = makeWork(tasks, AppState(active: false))
         let push = work.start()
@@ -98,7 +98,7 @@ final class BackgroundWorkTests: XCTestCase {
         XCTAssertEqual(tasks.ended, tasks.begun)
     }
 
-    func testOneTaskForEverythingInFlightEndedWhenTheLastFinishes() {
+    func testOneTaskForEverythingInFlightEndedWhenTheLastFinishes() async {
         let tasks = FakeBackgroundTasks()
         let work = makeWork(tasks, AppState(active: false))
         let pull = work.start()
@@ -115,7 +115,7 @@ final class BackgroundWorkTests: XCTestCase {
     }
 
     /// A pull started in the foreground and still in flight when the app leaves is held until applied.
-    func testEnteringTheBackgroundHoldsWorkAlreadyInFlight() {
+    func testEnteringTheBackgroundHoldsWorkAlreadyInFlight() async {
         let tasks = FakeBackgroundTasks()
         let app = AppState(active: true)
         let work = makeWork(tasks, app)
@@ -130,7 +130,7 @@ final class BackgroundWorkTests: XCTestCase {
         XCTAssertEqual(tasks.begun.count, 1)
     }
 
-    func testExpirationEndsTheTaskOnceAndFinishingLaterDoesNotEndItAgain() {
+    func testExpirationEndsTheTaskOnceAndFinishingLaterDoesNotEndItAgain() async {
         let tasks = FakeBackgroundTasks()
         let work = makeWork(tasks, AppState(active: false))
         let push = work.start()
