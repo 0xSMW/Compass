@@ -273,8 +273,10 @@ struct EveningSavedView: View {
                 }
             }
         }
-        .frame(maxHeight: .infinity, alignment: .top)
-        .region(open ? .custom(top: 224, bottom: 648) : .focal)
+        .frame(maxHeight: open ? .infinity : nil, alignment: .top)
+        // Closed, the title, chip and Transcript row scroll inside the focal region once they outgrow it
+        // (AX5 on an iPhone SE), instead of running under the player. They fit on the boards' 844 frame.
+        .savedRegion(open ? .custom(top: 224, bottom: 648) : .focal, scrolls: !open)
 
         if let duration = r.duration {
             Player(
@@ -306,6 +308,14 @@ struct EveningSavedView: View {
 }
 
 // MARK: - Saved-state pieces
+
+private extension View {
+    /// The saved state's column: on its region, scrolling inside it when it doesn't fit (`scrollingRegion`).
+    @ViewBuilder
+    func savedRegion(_ region: Region, scrolls: Bool) -> some View {
+        if scrolls { scrollingRegion(region) } else { self.region(region) }
+    }
+}
 
 /// kit.css `.lr` "Transcript ⌄" in ink; the chevron greys once open (⌃).
 struct TranscriptRow: View {

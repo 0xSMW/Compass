@@ -21,39 +21,53 @@ struct HistoryDayView: View {
         let mark = model.history.mark(for: key, snapshot: model.snapshot, today: model.todayKey)
 
         FlowScreen {
-            VStack(alignment: .leading, spacing: 0) {
-                DaySubject(key: key, day: day, mark: mark, showsIntention: !ax)
-                    .frame(minHeight: ax ? 0 : 72, alignment: .top)
-
-                VStack(alignment: .leading, spacing: 0) {
-                    // A title, never a whole transcript (the transcript scrolls below).
-                    CompassText(summaryText(day), style: .title)
-                        .lineLimit(ax ? 5 : 3)
-                        .accessibilityAddTraits(.isHeader)
-                    if let part = model.snapshot.goal?.part(reflection?.partID ?? day?.step?.partID)
-                        ?? model.snapshot.pastGoals.lazy.compactMap({ $0.part(reflection?.partID ?? day?.step?.partID) }).first {
-                        // history.html E2 chip: the part this day counted toward (not a button here).
-                        Chip(title: part.title, icon: CompassIcon(part.symbol), iconTint: .ink,
-                             accessibilityLabel: "Counts toward \(part.title)")
-                            .padding(.top, Space.s)
-                    }
-                    // The transcript and notes take whatever is left above 648, scroll inside it and fade
-                    // out at the bottom; they never push past the player.
+            ScreenMetricsReader { metrics in
+                if metrics.size.height < ScreenMetrics.designHeight {
+                    // A shorter phone (iPhone SE): subject, summary, chip, transcript and notes scroll as one
+                    // column above the player, so nothing hides under it; the end can be scrolled clear of the fade.
                     ScrollView {
-                        transcriptAndNotes(day)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.bottom, Space.l)
+                        VStack(alignment: .leading, spacing: 0) {
+                            DaySubject(key: key, day: day, mark: mark, showsIntention: !ax)
+                            summaryAndChip(day, reflection: reflection)
+                                .padding(.top, ax ? Space.xl : Space.m)
+                            transcriptAndNotes(day)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.top, Space.m)
+                                .padding(.bottom, 96)
+                        }
+                        .padding(.horizontal, Space.inset)
                     }
                     .scrollIndicators(.hidden)
                     .scrollBounceBehavior(.basedOnSize)
-                    .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
-                    .padding(.top, Space.m)
-                        .mask(LinearGradient(stops: [.init(color: .black, location: ax ? 0.6 : 0.75), .init(color: .clear, location: 1)],
-                                             startPoint: .top, endPoint: .bottom))
+                    .mask(LinearGradient(stops: [.init(color: .black, location: 0.8), .init(color: .clear, location: 1)],
+                                         startPoint: .top, endPoint: .bottom))
+                    .region(.custom(top: 128, bottom: 648, inset: 0))
+                } else {
+                    VStack(alignment: .leading, spacing: 0) {
+                        DaySubject(key: key, day: day, mark: mark, showsIntention: !ax)
+                            .frame(minHeight: ax ? 0 : 72, alignment: .top)
+
+                        VStack(alignment: .leading, spacing: 0) {
+                            summaryAndChip(day, reflection: reflection)
+                            // The transcript and notes take whatever is left above 648, scroll inside it and
+                            // fade out at the bottom; they never push past the player.
+                            ScrollView {
+                                transcriptAndNotes(day)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.bottom, Space.l)
+                            }
+                            .scrollIndicators(.hidden)
+                            .scrollBounceBehavior(.basedOnSize)
+                            .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+                            .padding(.top, Space.m)
+                            .mask(LinearGradient(stops: [.init(color: .black, location: ax ? 0.6 : 0.75), .init(color: .clear, location: 1)],
+                                                 startPoint: .top, endPoint: .bottom))
+                        }
+                        .padding(.top, ax ? 56 : Space.m)
+                    }
+                    .region(.custom(top: 128, bottom: 648))
                 }
-                .padding(.top, ax ? 56 : Space.m)
             }
-            .region(.custom(top: 128, bottom: 648))
 
             if let r = reflection, let duration = r.duration {
                 Player(duration: duration, isPlaying: playback.isPlaying(r.audioFileName),
@@ -96,6 +110,24 @@ struct HistoryDayView: View {
         }
         // A note sheet open here holds its words against a tapped reminder (AppModel+Clock.swift).
         .onChange(of: openNoteID) { _, id in model.holdTypedText(id != nil, for: "history-note") }
+    }
+
+    /// The summary at 224 (a title, never a whole transcript) and the part this day counted toward.
+    @ViewBuilder
+    private func summaryAndChip(_ day: Day?, reflection: Reflection?) -> some View {
+        let ax = dts.isAccessibilitySize
+        VStack(alignment: .leading, spacing: 0) {
+            CompassText(summaryText(day), style: .title)
+                .lineLimit(ax ? 5 : 3)
+                .accessibilityAddTraits(.isHeader)
+            let partID = reflection?.partID ?? day?.step?.partID
+            if let part = model.snapshot.goal?.part(partID) ?? model.snapshot.pastGoals.lazy.compactMap({ $0.part(partID) }).first {
+                // history.html E2 chip: the part this day counted toward (not a button here).
+                Chip(title: part.title, icon: CompassIcon(part.symbol), iconTint: .ink,
+                     accessibilityLabel: "Counts toward \(part.title)")
+                    .padding(.top, Space.s)
+            }
+        }
     }
 
     private func openNote(_ day: Day?) -> Note? {
@@ -343,6 +375,7 @@ struct HistoryConflictView: View {
             }
             .scrollIndicators(.hidden)
             .scrollBounceBehavior(.basedOnSize)
+            .modifier(ShortScreenFade())
             .region(.custom(top: 128, bottom: 668, inset: 0))
 
             NavBar(leading: .quietBack("This week") { model.back() })
@@ -371,5 +404,23 @@ struct HistoryConflictView: View {
 
     private func deviceIcon(_ r: Reflection) -> CompassIcon {
         model.deviceIdentity.isTablet(r) ? .tablet : .phone
+    }
+}
+
+/// E5 on a shorter phone (iPhone SE): the version cards run under the dock, so the list fades out above
+/// it and scrolls with room to bring the last card and its text clear of the fade. Nothing changes on the
+/// boards' 844 frame, where both cards fit.
+private struct ShortScreenFade: ViewModifier {
+    func body(content: Content) -> some View {
+        ScreenMetricsReader { metrics in
+            if metrics.size.height < ScreenMetrics.designHeight {
+                content
+                    .contentMargins(.bottom, 64, for: .scrollContent)
+                    .mask(LinearGradient(stops: [.init(color: .black, location: 0.85), .init(color: .clear, location: 1)],
+                                         startPoint: .top, endPoint: .bottom))
+            } else {
+                content
+            }
+        }
     }
 }
