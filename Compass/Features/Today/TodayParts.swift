@@ -14,8 +14,8 @@ struct TodayNoteField: View {
     var focus: Binding<Bool>
     let onSave: () -> Void
 
-    /// A capsule at one line (radius 28 on 56); the same corners once it grows.
-    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 28, style: .circular) }
+    /// Wrapped past one line: the board's capsule becomes a box with the same 28 corners.
+    @State private var grown = false
 
     var body: some View {
         // A 56-tall row in layout (the board's slot above the keys); taller text grows up out of it.
@@ -25,9 +25,17 @@ struct TodayNoteField: View {
                 .padding(.horizontal, 20)
                 .padding(.vertical, 16)
                 .frame(maxWidth: .infinity, minHeight: 56)
-                .background(Color.surface, in: shape)
-                .overlay(shape.strokeBorder(Color.ink, lineWidth: 1.5))
-                .contentShape(shape)
+                .onGeometryChange(for: Bool.self) { $0.size.height > 57 } action: { grown = $0 }
+                .background {
+                    if grown {
+                        RoundedRectangle(cornerRadius: 28, style: .circular).fill(Color.surface)
+                            .overlay(RoundedRectangle(cornerRadius: 28, style: .circular).strokeBorder(Color.ink, lineWidth: 1.5))
+                    } else {
+                        Capsule().fill(Color.surface)
+                            .overlay(Capsule().strokeBorder(Color.ink, lineWidth: 1.5))
+                    }
+                }
+                .contentShape(RoundedRectangle(cornerRadius: 28, style: .circular))
             CircleButton(.ok, label: saveLabel, style: .fill, action: onSave)
         }
         // Its own height (one to four lines), drawn up out of the 56pt slot.
