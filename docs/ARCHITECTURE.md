@@ -110,7 +110,11 @@ newer than the app's last successful write or read (`StoreReload.shouldRead`), n
 failed, and then only what the widget can change (a step's completion, `takingWidgetChanges`). A stale
 file is never adopted as a local edit, so it can't record notes and steps as deleted. A change taken in
 is reported to the main actor and carried into every write queued before the model applied it, so a write
-already in the queue never drops the widget's completion.
+already in the queue never drops the widget's completion. In memory it counts as this phone's change: the
+model takes it in and tells sync (`didChangeLocally`, so `lastLocalChange` moves and a push follows), the
+same as a change found on becoming active. It is not committed again: the file already holds it, and the
+widget stamped it (`completionChangedAt`, which `LocalEdits.stamp` keeps), so nothing is re-written and
+nothing loops (`testAWidgetCompletionTakenInDuringAWriteTellsSyncOnce`).
 
 **The decode is skipped when the file is the one this app last wrote or read.** The worker remembers the
 file's stamp (modification date, size and file number: `StoreStamp`) right after its own write, read under
@@ -136,7 +140,9 @@ the background with writes queued, or when the queue goes from idle to busy whil
 (`SaveQueue.setActivity`): an evening summary or transcript arriving, a sync pull, a notification action.
 It ends when the queue reports idle and still is idle on the main actor, or when iOS's time runs out (the
 expiration handler ends it). Only one is held at a time, each is ended exactly once, and none begins while
-the app is active. `willTerminate` waits for the queue. A write is never half-done on disk (each replaces
+the app is active. The begin/end-once rules (one task, ended on release or expiration, an expiration
+during `begin` ending it at once) are `BackgroundTaskHolder` (CompassCore), which sync's pushes and pulls
+use too (`BackgroundWork`, below). `willTerminate` waits for the queue. A write is never half-done on disk (each replaces
 the file atomically), so what can be lost is bounded: if the app crashes, or iOS ends it after the
 background time ran out, the commits made since the last finished write are lost (on a crash, at most
 one write's duration), and a merge among them is pulled again at the next launch. The launch read stays
@@ -172,7 +178,19 @@ synchronous.
   was made after its device carried the wipe out or survived that filter. So a device whose clock is
   slow keeps what the user makes after starting over, even when its clock dates that before the wipe
   (`SyncRound7Tests`, X1 and X2). Recordings follow: `ICloudDrive.purgeAudio` never removes a file the
-  merged snapshot uses, whatever its file dates.
+  merged snapshot uses, whatever its file dates. It runs only when that merge read every envelope in
+  `Devices/` (`AudioSyncPlan.mayPurge`, checked against a fresh listing just before the purge): while
+  another device's envelope is still an iCloud placeholder (or unreadable, or arrived after the read), the
+  recordings it uses aren't in the merged snapshot and would be deleted for everyone. The pull after it
+  lands purges with full knowledge (`AudioPurgeTests`).
+- **Pushing in the background.** Going to the background pushes at once (`didEnterBackground` →
+  `pushNow`). The push (the check for a newer wipe, the envelope write, then the audio upload) runs on
+  the `io` queue, so a push started while the app is not active holds a UIKit background task until it is
+  done, and a pull in flight holds one until its merge is applied (its store write is then the save
+  queue's, `SaveBackgroundGuard`). `BackgroundWork` (CompassCore) counts what is in flight: one task for
+  all of it, begun when work starts while the app is not active or the app leaves with work in flight,
+  ended when the last piece finishes or iOS's time runs out, each exactly once (`BackgroundWorkTests`).
+  The envelope is written before the audio upload, so the small file lands first if the time runs out.
 - **When a wipe is dated.** `wipeEverywhere` stamps the wipe at the latest of the device's clock, one
   second after the newest wipe it knows, and one second after the newest stamp on anything it deletes
   (`SyncEnvelope.wipeDate`, `CompassSnapshot.newestStamp`). With clocks that agree that is simply now.
@@ -192,7 +210,11 @@ synchronous.
   whether the store holds the newest snapshot queued before it. If that write failed (or was dropped) the
   state file keeps the wipe it had (`WipeRecord.toSave` through `WipeLedger`, every
   `SyncCoordinator.saveState`), so a crash or a failed save never leaves the pre-wipe snapshot under a
-  state that says the wipe was carried out (F2). Memory
+  state that says the wipe was carried out (F2). The ledger remembers what it wrote as on disk only once
+  the state write went through: `SyncState.save()` throws when the file wasn't written (full disk), and
+  `WipeLedger.record` takes the write as a throwing closure and leaves the ledger as it was if it throws,
+  so the next state write records the wipe again instead of trusting a file that never got it
+  (`WipeLedgerTests`). Memory
   keeps the new wipe: the model holds the filtered snapshot, and that is what it pushes. The next state
   write after a successful save records it: a local change, a merge, or a failed save that goes through
   on a retry (`SyncCoordinator.storeCaughtUp`).

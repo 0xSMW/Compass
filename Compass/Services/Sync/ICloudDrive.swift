@@ -53,13 +53,25 @@ final class ICloudDrive: @unchecked Sendable {
     /// download; the metadata query reports them when they land. (R1 waits for them instead: see
     /// `envelopeSource` and `BackupReader`.)
     func readEnvelopes(root: URL) -> [SyncEnvelope] {
-        envelopeFiles(root: root).compactMap { file in
+        readEnvelopesNamed(root: root).envelopes
+    }
+
+    /// `readEnvelopes`, with the names of the files that were read (downloaded and decoded): the audio purge
+    /// runs only when they are every file in `Devices/` (`AudioSyncPlan.mayPurge`).
+    func readEnvelopesNamed(root: URL) -> (envelopes: [SyncEnvelope], names: Set<String>) {
+        var envelopes: [SyncEnvelope] = []
+        var names: Set<String> = []
+        for file in envelopeFiles(root: root) {
             guard file.isDownloaded else {
                 requestEnvelopeDownload(file.name, root: root)
-                return nil
+                continue
             }
-            return readEnvelope(file.name, root: root)
+            if let envelope = readEnvelope(file.name, root: root) {
+                envelopes.append(envelope)
+                names.insert(file.name)
+            }
         }
+        return (envelopes, names)
     }
 
     func envelopeFiles(root: URL) -> [EnvelopeFile] {
@@ -151,7 +163,9 @@ final class ICloudDrive: @unchecked Sendable {
     /// of it copied back up. Judged by the recording's own dates (kept on every copy); placeholders whose
     /// dates aren't known yet are left for a device that has them. A recording the merged snapshot uses
     /// (`referenced`) always stays, whatever its dates: a device that had already carried out the wipe
-    /// keeps what it records next even when its clock dates that before the wipe (`SnapshotMerger`).
+    /// keeps what it records next even when its clock dates that before the wipe (`SnapshotMerger`). Call it
+    /// only when that merge read every envelope in iCloud (`AudioSyncPlan.mayPurge`): a recording used only by
+    /// an envelope still in the cloud is not in `referenced`.
     func purgeAudio(recordedBefore wipe: Date, keeping referenced: Set<String>, root: URL) {
         let dir = root.appendingPathComponent("Audio", isDirectory: true)
         for name in allNames(in: dir) where !referenced.contains(name) {

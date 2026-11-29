@@ -114,14 +114,20 @@ final class SystemServices {
     /// writes queued, or when a write is queued while it is in the background (an evening summary, a sync
     /// pull, a notification action). The rules are CompassCore's `SaveBackgroundGuard`.
     private static func saveBackgroundGuard(for saves: SaveQueue) -> SaveBackgroundGuard {
-        SaveBackgroundGuard(
-            queue: saves,
-            isActive: { UIApplication.shared.applicationState == .active },
-            begin: { expired in
-                let id = UIApplication.shared.beginBackgroundTask(withName: "Compass save") { expired() }
-                return id == .invalid ? nil : id.rawValue
-            },
-            end: { id in UIApplication.shared.endBackgroundTask(UIBackgroundTaskIdentifier(rawValue: id)) })
+        let tasks = backgroundTasks(named: "Compass save")
+        return SaveBackgroundGuard(queue: saves, isActive: { UIApplication.shared.applicationState == .active },
+                                   begin: tasks.begin, end: tasks.end)
+    }
+
+    /// UIKit's background tasks for CompassCore's `BackgroundTaskHolder` (the save guard here, sync's
+    /// `BackgroundWork` in `SyncCoordinator`), which ends each one exactly once.
+    static func backgroundTasks(named name: String) -> (begin: BackgroundTaskHolder.Begin, end: BackgroundTaskHolder.End) {
+        let begin: BackgroundTaskHolder.Begin = { expired in
+            let id = UIApplication.shared.beginBackgroundTask(withName: name) { expired() }
+            return id == .invalid ? nil : id.rawValue
+        }
+        let end: BackgroundTaskHolder.End = { id in UIApplication.shared.endBackgroundTask(UIBackgroundTaskIdentifier(rawValue: id)) }
+        return (begin, end)
     }
 
     /// The widget completes steps in its own process; take its change in (`AppModel.reloadFromStore`).

@@ -355,7 +355,7 @@ final class SaveQueueTests: XCTestCase {
         let written = Mutex<[(WipeRecord, Int)]>([])
         func saveState() {
             queue.afterWrites { holds in
-                let record = ledger.record(new, storeHoldsModel: holds)
+                let record = try! ledger.record(new, storeHoldsModel: holds) { _ in }
                 let stored = (try? store.load()).map { $0.day(Fixtures.todayKey)?.notes.count ?? -1 } ?? -1
                 written.withLock { $0.append((record, stored)) }
             }

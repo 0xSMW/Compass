@@ -41,10 +41,11 @@ struct SyncState: Codable, Equatable {
     }
 
     /// Called on the save worker after the store writes queued before it (`SyncCoordinator.saveState`), and
-    /// once at first launch.
-    func save() {
-        try? FileManager.default.createDirectory(at: Self.url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if let data = try? JSONFileStore.encoder().encode(self) { try? data.write(to: Self.url, options: .atomic) }
+    /// once at first launch. Throws when the file wasn't written (full disk): the wipe ledger then keeps
+    /// what the file held before (`WipeLedger.record`). The write is atomic, so a failure leaves the old file.
+    func save() throws {
+        try FileManager.default.createDirectory(at: Self.url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONFileStore.encoder().encode(self).write(to: Self.url, options: .atomic)
     }
 }
 
@@ -77,6 +78,10 @@ final class SyncCoordinator {
     private var pushTask: Task<Void, Never>?
     private var pullTask: Task<Void, Never>?
     private var observers: [NSObjectProtocol] = []
+    /// Keeps the app running while a push or a pull is in flight and the app is not active (CompassCore
+    /// `BackgroundWork`, UIKit's background tasks): locking the phone right after an edit pushes at once
+    /// (`didEnterBackground`), and the envelope must reach iCloud Drive before iOS suspends the app.
+    private let background: BackgroundWork
 
     private(set) var iCloudAvailable = false
 
@@ -88,11 +93,15 @@ final class SyncCoordinator {
         } else {
             var fresh = SyncState()
             if !model.snapshot.isBlank { fresh.lastLocalChange = Date() }
-            fresh.save()
+            // A failed write is tried again with the next state write.
+            try? fresh.save()
             loaded = fresh
         }
         state = loaded
         wipeOnDisk = WipeLedger(onDisk: WipeRecord(wipedAt: loaded.wipedAt, appliedWipe: loaded.appliedWipe))
+        let tasks = SystemServices.backgroundTasks(named: "Compass sync")
+        background = BackgroundWork(isActive: { UIApplication.shared.applicationState == .active },
+                                    begin: tasks.begin, end: tasks.end)
     }
 
     /// Write `sync-state.json` as it is now, on the model's save worker after every store write queued so
@@ -105,12 +114,15 @@ final class SyncCoordinator {
         let current = state
         let ledger = wipeOnDisk
         let write: @Sendable (Bool) -> Void = { storeHoldsQueued in
-            let record = ledger.record(WipeRecord(wipedAt: current.wipedAt, appliedWipe: current.appliedWipe),
-                                       storeHoldsModel: storeHoldsModel ?? storeHoldsQueued)
-            var file = current
-            file.wipedAt = record.wipedAt
-            file.appliedWipe = record.appliedWipe
-            file.save()
+            // The ledger remembers the wipe fields as on disk only if the file was written: after a failed
+            // write (full disk) the next state write records the wipe again.
+            _ = try? ledger.record(WipeRecord(wipedAt: current.wipedAt, appliedWipe: current.appliedWipe),
+                                   storeHoldsModel: storeHoldsModel ?? storeHoldsQueued) { record in
+                var file = current
+                file.wipedAt = record.wipedAt
+                file.appliedWipe = record.appliedWipe
+                try file.save()
+            }
         }
         if let model { model.saves.afterWrites(write) } else { write(true) }
     }
@@ -124,7 +136,12 @@ final class SyncCoordinator {
             Task { @MainActor in self?.pullSoon(delay: 0) }
         })
         observers.append(center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.pushNow() }
+            MainActor.assumeIsolated {
+                // A pull already in flight keeps the app running until its merge is applied; the push
+                // begins its own hold (the app is no longer active).
+                self?.background.enteredBackground()
+                self?.pushNow()
+            }
         })
         observers.append(center.addObserver(forName: .NSUbiquityIdentityDidChange, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.connect() }
@@ -210,13 +227,18 @@ final class SyncCoordinator {
         let drive = self.drive
         let knownWipe = state.appliedWipe ?? .distantPast
         let referenced = envelope.snapshot.referencedAudioFiles
+        // Held while the app is not active, until this push is done (or iOS's time runs out).
+        let work = background
+        let ticket = work.start()
         io.async { [weak self] in
+            defer { Task { @MainActor in work.finish(ticket) } }
             // Another device wiped since this one last merged: merge first, so nothing from before the
             // wipe goes back up (neither the envelope nor its recordings).
             if let remoteWipe = drive.readEnvelopes(root: root).compactMap(\.wipedAt).max(), remoteWipe > knownWipe {
                 Task { @MainActor in self?.pullSoon(delay: 0) }
                 return
             }
+            // The small envelope first, so it lands even if the background time runs out during the audio.
             try? drive.write(envelope, root: root)
             let tombstones = envelope.audioTombstones
             drive.deleteAudio(named: Set(tombstones.map(\.name)), root: root)
@@ -242,15 +264,23 @@ final class SyncCoordinator {
     private func pull() {
         guard let root else { return }
         let drive = self.drive
+        // Held while the app is not active, until the merge is applied (its store write is then the save
+        // queue's to finish, `SaveBackgroundGuard`).
+        let work = background
+        let ticket = work.start()
         io.async { [weak self] in
-            let remote = drive.readEnvelopes(root: root)
-            Task { @MainActor in self?.apply(remote) }
+            let read = drive.readEnvelopesNamed(root: root)
+            Task { @MainActor in
+                self?.apply(read.envelopes, readFiles: read.names)
+                work.finish(ticket)
+            }
         }
     }
 
     /// Merge what other devices wrote into the model (on the main actor, against the latest local state).
     /// What to do is decided by `SyncApply.plan` (CompassCore, tested branch by branch); this carries it out.
-    private func apply(_ remote: [SyncEnvelope]) {
+    /// `readFiles`: the envelope files that were read (the audio purge waits until that is all of them).
+    private func apply(_ remote: [SyncEnvelope], readFiles: Set<String>) {
         guard let model, let local = envelope() else { return }
         let input = SyncApplyInput(local: local, remote: remote, appliedWipe: state.appliedWipe,
                                    isOnboarding: model.current.flow == .onboarding, freshGoalID: state.freshGoalID,
@@ -275,7 +305,7 @@ final class SyncCoordinator {
             // The eraser removed the store file: nothing from before the wipe is left on disk.
             saveState(storeHoldsModel: true)
             model.deleteEverything()
-            syncAudio(referencedBefore: before.referencedAudioFiles, merged: merged)
+            syncAudio(referencedBefore: before.referencedAudioFiles, merged: merged, readFiles: readFiles)
             return
         case .adopt(let snapshot, let source):
             AudioTombstoneLog.shared.adopt(merged.audioTombstones)
@@ -301,7 +331,7 @@ final class SyncCoordinator {
         if plan.openEntry { model.goToEntry() }
         var after = merged
         after.snapshot = model.snapshot
-        syncAudio(referencedBefore: before.referencedAudioFiles, merged: after)
+        syncAudio(referencedBefore: before.referencedAudioFiles, merged: after, readFiles: readFiles)
     }
 
     // MARK: Starting fresh over a backup (S2)
@@ -317,8 +347,11 @@ final class SyncCoordinator {
     func pullNow() { pullSoon(delay: 0) }
 
     /// After a merge: drop local recordings the merge removed, remove deleted recordings from iCloud,
-    /// clear recordings from before a wipe, and bring in recordings the merged snapshot uses.
-    private func syncAudio(referencedBefore: Set<String>, merged: SyncEnvelope) {
+    /// clear recordings from before a wipe, and bring in recordings the merged snapshot uses. The wipe's
+    /// purge runs only when the merge read every envelope in iCloud (`AudioSyncPlan.mayPurge`): a recording
+    /// another device's envelope uses while that envelope is still a placeholder must not be deleted for
+    /// everyone. The pull after it lands purges.
+    private func syncAudio(referencedBefore: Set<String>, merged: SyncEnvelope, readFiles: Set<String>) {
         guard let root else { return }
         let drive = self.drive
         let referenced = merged.snapshot.referencedAudioFiles
@@ -330,7 +363,9 @@ final class SyncCoordinator {
                                                        referencedAfter: referenced, tombstones: tombstones)
             for name in remove { MemoAudio.removeLocalCopy(name) }
             drive.deleteAudio(named: Set(tombstones.map(\.name)), root: root)
-            if let wipe { drive.purgeAudio(recordedBefore: wipe, keeping: referenced, root: root) }
+            if let wipe, AudioSyncPlan.mayPurge(envelopeFiles: drive.envelopeFiles(root: root), merged: readFiles) {
+                drive.purgeAudio(recordedBefore: wipe, keeping: referenced, root: root)
+            }
             let wanted = AudioSyncPlan.toDownload(remote: drive.audioNames(root: root), local: local.subtracting(remove),
                                                   referenced: referenced, tombstones: tombstones)
             drive.download(wanted, into: MemoAudio.syncedAudioDirectory, root: root)

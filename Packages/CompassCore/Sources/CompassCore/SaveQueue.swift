@@ -321,7 +321,9 @@ public struct SaveOutcome: Equatable, Sendable {
 
 /// The wipe fields `sync-state.json` holds, for the sync state written after a store write
 /// (`SaveQueue.afterWrites`): a wipe held in memory is recorded only when the store holds the snapshot that
-/// carried it out; otherwise the file keeps what it had (`WipeRecord.toSave`).
+/// carried it out; otherwise the file keeps what it had (`WipeRecord.toSave`). What is written is
+/// remembered as on disk only once the write went through: a state write that fails (full disk) leaves the
+/// ledger as it was, so the next one writes the wipe again instead of trusting a file that never got it.
 public final class WipeLedger: Sendable {
     private let onDisk: Mutex<WipeRecord>
 
@@ -332,11 +334,17 @@ public final class WipeLedger: Sendable {
     /// What the state file holds now.
     public var recorded: WipeRecord { onDisk.withLock { $0 } }
 
-    /// What to write to the state file, remembered as written.
-    public func record(_ inMemory: WipeRecord, storeHoldsModel: Bool) -> WipeRecord {
-        onDisk.withLock { disk in
-            disk = WipeRecord.toSave(inMemory: inMemory, onDisk: disk, storeHoldsModel: storeHoldsModel)
-            return disk
+    /// Work out what to write to the state file, hand it to `write`, and remember it as on disk only if
+    /// `write` returns without throwing (its error is passed on, and the ledger is unchanged). The ledger
+    /// stays locked while `write` runs, so two state writes never cross.
+    @discardableResult
+    public func record(_ inMemory: WipeRecord, storeHoldsModel: Bool,
+                       write: (WipeRecord) throws -> Void) throws -> WipeRecord {
+        try onDisk.withLock { disk in
+            let next = WipeRecord.toSave(inMemory: inMemory, onDisk: disk, storeHoldsModel: storeHoldsModel)
+            try write(next)
+            disk = next
+            return next
         }
     }
 }

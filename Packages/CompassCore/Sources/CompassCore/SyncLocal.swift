@@ -242,4 +242,14 @@ public enum AudioSyncPlan {
         let dropped = referencedBefore.subtracting(referencedAfter)
         return local.intersection(dropped.union(tombstones.map(\.name)))
     }
+
+    /// Whether recordings from before a wipe may be purged from iCloud now (`ICloudDrive.purgeAudio`). The
+    /// purge keeps only what the merged snapshot uses, so it may run only when that merge saw every device's
+    /// envelope: every file in `Devices/` is downloaded and was read into the merge (`merged`, the names of
+    /// the files read). An envelope that is still an iCloud placeholder, unreadable, or arrived after the read
+    /// may use recordings the merge doesn't know of; purging then would delete them for everyone. The next
+    /// pull after it lands purges with full knowledge.
+    public static func mayPurge(envelopeFiles: [EnvelopeFile], merged: Set<String>) -> Bool {
+        envelopeFiles.allSatisfy { $0.isDownloaded && merged.contains($0.name) }
+    }
 }

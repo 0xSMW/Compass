@@ -277,10 +277,16 @@ final class AppModel {
         case .succeeded:
             lastSavedAt = outcome.modifiedAt
             if saveFailed { saveFailed = false }
-            // The widget's change, taken into the file by this write, goes into memory too.
+            // The widget's change, taken into the file by this write, goes into memory too. It is a change
+            // made on this phone, so sync pushes it like any other local change. Not through `commit`: the
+            // file already holds it (this write took it in, and writes queued since carry it), and the widget
+            // stamped it already (`completionChangedAt`, which `LocalEdits.stamp` would keep as it is).
             if let file = outcome.fileChanges {
                 let next = snapshot.takingWidgetChanges(from: file)
-                if next != snapshot { snapshot = next }
+                if next != snapshot {
+                    snapshot = next
+                    effects.didChangeLocally()
+                }
             }
             // The widget reads the file just written.
             effects.reloadWidgets()

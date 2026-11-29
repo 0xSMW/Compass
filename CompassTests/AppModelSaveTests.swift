@@ -249,6 +249,38 @@ final class AppModelSaveTests: XCTestCase {
         XCTAssertFalse(model.today?.step?.isDone ?? true)
         XCTAssertEqual(model.today?.notes.count, 2)
     }
+
+    /// A step ticked in the widget while the app runs, taken in by one of the app's writes, is this
+    /// phone's change: sync hears of it once (so it is pushed), and it is not written again.
+    func testAWidgetCompletionTakenInDuringAWriteTellsSyncOnce() throws {
+        let spy = EffectsSpy()
+        let start = Fixtures.snapshot(today: Fixtures.today(notes: []))
+        let store = InMemoryStore(start)
+        let (model, _) = TestModel.make(snapshot: start, store: store, spy: spy)
+        model.addNote("first")
+        model.flushSaves()
+        XCTAssertEqual(spy.syncNotifications, 1)
+        var widget = try store.load()
+        widget.updateDay(Fixtures.todayKey) {
+            $0.step?.completedAt = Fixtures.date(Fixtures.todayKey, 15)
+            $0.step?.completionChangedAt = Fixtures.date(Fixtures.todayKey, 15)
+        }
+        store.writeExternally(widget, at: Date().addingTimeInterval(60))
+        let saves = store.saveCount
+
+        model.addNote("second")
+        model.flushSaves()
+        XCTAssertTrue(model.today?.step?.isDone ?? false)
+        XCTAssertEqual(model.today?.step?.completionChangedAt, Fixtures.date(Fixtures.todayKey, 15), "kept as the widget stamped it")
+        XCTAssertEqual(try store.load(), model.snapshot, "the file already holds it")
+        XCTAssertEqual(spy.syncNotifications, 3, "the note, then the widget's completion, once")
+        XCTAssertEqual(store.saveCount, saves + 1, "the completion is not written again")
+
+        // Nothing more follows from it.
+        model.flushSaves()
+        XCTAssertEqual(spy.syncNotifications, 3)
+        XCTAssertEqual(store.saveCount, saves + 1)
+    }
 }
 
 @MainActor
