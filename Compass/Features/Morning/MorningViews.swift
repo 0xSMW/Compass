@@ -32,7 +32,7 @@ struct MorningCenterView: View {
                     onKeyboard: { model.openMorningTyping(.intention) },
                     onMic: { model.startMorningListening(.intention) }
                 ) {
-                    DockSkip { Task { await model.continueToPlanning() } }
+                    DockSkip { model.continueToPlanning() }
                 }
                 .region(.dock)
             }
@@ -292,7 +292,7 @@ struct MorningTypingView: View {
     private var skip: NavItem? {
         guard !isFixture else { return nil }
         switch purpose {
-        case .intention: return .text("Skip") { focused = false; Task { await model.continueToPlanning() } }
+        case .intention: return .text("Skip") { focused = false; model.continueToPlanning() }
         case .why: return .text("Skip") { focused = false; model.skipWhy() }
         case .step: return nil
         }

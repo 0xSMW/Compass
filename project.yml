@@ -83,6 +83,8 @@ targets:
     type: app-extension
     platform: iOS
     sources:
+      # Includes CompassWidget/PrivacyInfo.xcprivacy: the extension is its own bundle and reads file
+      # timestamps through CompassCore, so it needs its own manifest (CI checks it is in the .appex).
       - path: CompassWidget
       - path: Shared
       - path: Compass/DesignSystem/Tokens

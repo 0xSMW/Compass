@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Compass widget privacy manifest (App Store Connect checks each bundle on its own).
+  - No tracking, no tracking domains, no data collected: the widget reads and writes the shared store in
+    the App Group container on this device and sends nothing anywhere.
+  - Required-reason APIs (the subset of the app's that the widget's code uses):
+    File timestamps (C617.1): the store's modification date, size and file number in the App Group
+      container tell a widget write from the app's (CompassCore JSONFileStore `stamp`, Store.swift).
+    Not used here: UserDefaults, disk space (the app's other reasons).
+-->
+<plist version="1.0">
+<dict>
+	<key>NSPrivacyTracking</key>
+	<false/>
+	<key>NSPrivacyTrackingDomains</key>
+	<array/>
+	<key>NSPrivacyCollectedDataTypes</key>
+	<array/>
+	<key>NSPrivacyAccessedAPITypes</key>
+	<array>
+		<dict>
+			<key>NSPrivacyAccessedAPIType</key>
+			<string>NSPrivacyAccessedAPICategoryFileTimestamp</string>
+			<key>NSPrivacyAccessedAPITypeReasons</key>
+			<array>
+				<string>C617.1</string>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>

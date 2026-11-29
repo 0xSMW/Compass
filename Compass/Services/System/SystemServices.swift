@@ -207,7 +207,9 @@ final class SystemServices {
     // MARK: Notifications (I2, I5)
 
     func scheduleReminders() {
-        guard let model else { return }
+        // Data from a newer Compass: the model holds nothing, and re-planning from it would remove the
+        // reminders that version scheduled.
+        guard let model, !(model.storeProblem?.blocksSaving ?? false) else { return }
         let snapshot = model.snapshot, calendar = model.calendar, now = model.now
         rescheduleTask?.cancel()
         rescheduleTask = Task { [scheduler] in

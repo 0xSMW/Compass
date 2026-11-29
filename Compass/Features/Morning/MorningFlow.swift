@@ -21,6 +21,12 @@ final class MorningSession {
     /// The suggested step for B3 / B6.
     var idea: StepIdea?
     var loadingIdea = false
+    /// The step idea on its way (cloud help, up to 20 s). Cancelled when the morning moves on without it;
+    /// a reply that still arrives late is dropped unless the user is waiting on the screen that asked
+    /// (`MorningRules.acceptsIdeaReply`).
+    var ideaTask: Task<Void, Never>?
+    /// Which request `ideaTask` is: a reply to an older one is dropped.
+    var ideaRequest: UUID?
     /// Words carried into the typing screen (spoken step, or what was said before switching to typing).
     var draft: String = ""
     var draftPartID: UUID?
@@ -35,10 +41,18 @@ final class MorningSession {
         whyRecording = nil
         purpose = nil
         idea = nil
-        loadingIdea = false
+        cancelIdeaRequest()
         draft = ""
         draftPartID = nil
         micProblem = nil
+    }
+
+    /// Stop waiting for a step idea (the user chose something else).
+    func cancelIdeaRequest() {
+        ideaTask?.cancel()
+        ideaTask = nil
+        ideaRequest = nil
+        loadingIdea = false
     }
 }
 
@@ -81,6 +95,8 @@ extension AppModel {
         let session = morningSession
         session.purpose = purpose
         session.micProblem = nil
+        // Speaking their own step: an idea still on its way must not replace B2 when it lands.
+        session.cancelIdeaRequest()
         Task {
             do {
                 guard try await voice.start(recorder: recorder, transcriber: transcriber) else { return }
@@ -113,7 +129,7 @@ extension AppModel {
             setIntention(MorningRules.intention(from: take.transcript), duration: take.recording?.duration)
             VoiceStorage.shared.delete(take.recording?.fileName)
             Feedback.announce("Saved")
-            await continueToPlanning()
+            continueToPlanning()
         case .why:
             saveWhy(MorningRules.why(from: take.transcript), recording: take.recording)
             Feedback.announce("Saved")
@@ -129,6 +145,7 @@ extension AppModel {
     func openMorningTyping(_ purpose: MorningSession.Purpose, draft: String? = nil) {
         let session = morningSession
         session.purpose = purpose
+        session.cancelIdeaRequest()
         if purpose == .step, session.draftPartID == nil { session.draftPartID = session.idea?.partID ?? morningDefaultPartID }
         if voice.isBusy {
             Task {
@@ -147,7 +164,9 @@ extension AppModel {
 
     /// After the intention (or Skip on B1): first week names its own step (B4); otherwise the
     /// quietest part gets an idea (B3). No idea (cloud help off, offline) → name it yourself.
-    func continueToPlanning() async {
+    /// Never waits for the network: B3 opens at once with "Finding a step…" and the idea lands there
+    /// (`loadMorningIdeaIfNeeded`), so Skip is immediate.
+    func continueToPlanning() {
         let session = morningSession
         guard let plan = morningPlan else { goToEntry(); return }
         switch plan.planning {
@@ -156,27 +175,33 @@ extension AppModel {
         case .suggestion(_, .smaller):
             // After 1–2 quiet days: F1's frame ("Smaller than usual. It still counts.") fetches its own idea.
             replace(with: .f1)
-        case .suggestion(let partID, let size):
-            if let idea = await morningFetchIdea(partID: partID, size: size) {
-                session.idea = idea
-                replace(with: .b3)
-            } else {
-                replace(with: .b4)
-            }
+        case .suggestion:
+            guard cloudHelpOn else { replace(with: .b4); return }
+            session.cancelIdeaRequest()
+            session.idea = nil
+            replace(with: .b3)
+            loadMorningIdeaIfNeeded()
         }
     }
 
-    /// B6 (and B3 opened without an idea): ask for one; fall back to B4.
+    /// B3 / B6 without an idea: ask for one; no idea → B4. The reply only changes the screen if the
+    /// user is still waiting for it on the screen that asked, not speaking or typing their own step.
     func loadMorningIdeaIfNeeded() {
         let session = morningSession
         guard fixture == nil, session.idea == nil, !session.loadingIdea else { return }
+        let requestedOn = current
+        let request = UUID()
         session.loadingIdea = true
-        Task {
+        session.ideaRequest = request
+        session.ideaTask = Task {
             var partID = morningDefaultPartID
             var size = StepSize.regular
             if case .suggestion(let p, let s)? = morningPlan?.planning { partID = p ?? partID; size = s }
             let idea = await morningFetchIdea(partID: partID, size: size)
-            session.loadingIdea = false
+            let isCurrent = session.ideaRequest == request
+            if isCurrent { session.loadingIdea = false; session.ideaTask = nil; session.ideaRequest = nil }
+            guard MorningRules.acceptsIdeaReply(requestedOn: requestedOn, current: current,
+                                                requestIsCurrent: isCurrent, recording: voice.isBusy) else { return }
             if let idea { session.idea = idea } else { replace(with: .b4) }
         }
     }
@@ -218,14 +243,14 @@ extension AppModel {
         let tidy = MorningRules.intention(from: text)
         guard !tidy.isEmpty else { return }
         setIntention(tidy)
-        Task { await continueToPlanning() }
+        continueToPlanning()
     }
 
     /// B7 answer: kept on the goal and played back on hard days. The note keeps the recording's id,
     /// so its audio is `<note id>.m4a`.
     func saveWhy(_ text: String, recording: Recording?) {
         guard var g = goal else { return }
-        g.why = Note(id: recording?.id ?? UUID(), text: text, duration: recording?.duration, createdAt: now, device: "This iPhone")
+        g.why = Note(id: recording?.id ?? UUID(), text: text, duration: recording?.duration, createdAt: now, device: SyncDevice.label)
         g.whyAsked = true
         setGoal(g)
     }

@@ -174,6 +174,12 @@ extension ListRow where Accessory == EmptyView {
     }
 }
 
+extension EnvironmentValues {
+    /// The locale times are written in, which carries the 12/24-hour setting: the model calendar's
+    /// (`Locale.autoupdatingCurrent` live, en_GB in the fixtures, so screenshots keep "07:00"). Set by `RootView`.
+    @Entry var timeLocale: Locale = .autoupdatingCurrent
+}
+
 /// onboarding.html A6 `.lr` (min 72): symbol · title · time (`.time`, Plex Mono 28/32) · − / + (`.ic44`,
 /// 16pt glyphs). The one way to set a time: A6 rhythm and the Settings time sheet.
 struct TimeStepperRow: View {
@@ -183,17 +189,19 @@ struct TimeStepperRow: View {
     var showsTopLine: Bool = true
     let earlier: () -> Void
     let later: () -> Void
+    @Environment(\.timeLocale) private var timeLocale
 
     var body: some View {
+        let text = time.text(locale: timeLocale)
         HStack(spacing: Space.s) {
             if let icon { Icon(icon).foregroundStyle(.ink) }
             CompassText(title)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            CompassText(time.description, style: .time)
+            CompassText(text, style: .time)
                 .lineLimit(1)
                 .fixedSize()
                 .layoutPriority(1)
-                .accessibilityLabel("\(title) at \(time.description)")
+                .accessibilityLabel("\(title) at \(text)")
             IconButton(.minus, label: "\(title) earlier", iconSize: IconSize.xs, action: earlier)
             IconButton(.plus, label: "\(title) later", iconSize: IconSize.xs, action: later)
         }

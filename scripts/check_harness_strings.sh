@@ -1,7 +1,7 @@
 #!/bin/bash
-# The launch harness (-screen, -tapthrough: fixtures, fakes, the movable clock and its control) is Debug
-# only. This looks for its markers in an app bundle's executables (the app binary and, in Debug, the
-# Compass.debug.dylib Xcode splits the code into).
+# The launch harness (-screen, -tapthrough: fixtures, fakes, the movable clock and its control) and the
+# development-only cloud endpoint override are Debug only. This looks for their markers in an app bundle's
+# executables (the app binary and, in Debug, the Compass.debug.dylib Xcode splits the code into).
 #
 #   scripts/check_harness_strings.sh absent  path/to/Release/Compass.app   # fails if any marker is there
 #   scripts/check_harness_strings.sh present path/to/Debug/Compass.app     # fails if any is missing
@@ -20,6 +20,7 @@ MARKERS=(
   "MovableClock"              # the -tapthrough clock
   "LaunchHarness"             # the -screen / -tapthrough fixture and fake wiring
   "unknown -screen ID"        # LaunchOptions' -screen parsing
+  "CompassCloudAssistEndpointOverride"  # the development-only cloud endpoint user default (CloudAssistEndpoint)
 )
 
 BINARIES=()

@@ -23,9 +23,10 @@ enum SettingsScreens {
 struct SettingsListView: View {
     @Environment(AppModel.self) private var model
     @State private var timeSheet: TimeSheet?
-    @State private var export: ExportItems?
+    private var exporting: ExportSession { ExportSession.shared }
     @State private var soundOn = SoundSetting.isOn
     @State private var rhythmDraft = Rhythm()
+    @Environment(\.timeLocale) private var timeLocale
 
     enum TimeSheet: String, Identifiable {
         case morning, evening
@@ -41,9 +42,9 @@ struct SettingsListView: View {
 
                     VStack(spacing: 0) {
                         ListRow(title: "Your goal", action: { model.go(.g1) }) { chevron }
-                        ListRow(title: "Morning", value: s.rhythm.morning.description, valueStyle: .bodyMono,
+                        ListRow(title: "Morning", value: s.rhythm.morning.text(locale: timeLocale), valueStyle: .bodyMono,
                                 action: { timeSheet = .morning })
-                        ListRow(title: "Evening", value: s.rhythm.evening.description, valueStyle: .bodyMono,
+                        ListRow(title: "Evening", value: s.rhythm.evening.text(locale: timeLocale), valueStyle: .bodyMono,
                                 action: { timeSheet = .evening })
                         if model.showsRemindersRow {
                             // Only while reminders can't arrive (off after "Not now", or not allowed by
@@ -71,11 +72,21 @@ struct SettingsListView: View {
                             ListRow(title: "Cloud help", value: CloudHelpCopy.notSetUpValue)
                                 .accessibilityHint(CloudHelpCopy.notSetUpFootnote)
                         }
-                        ListRow(title: "Export everything", action: { startExport() }) { chevron }
+                        ListRow(title: "Export everything", value: exporting.state.isPreparing ? ExportCopy.preparing : nil,
+                                action: { exporting.start(model.snapshot) }) { chevron }
+                            .disabled(exporting.state.isPreparing)
+                            .accessibilityIdentifier("settings-export")
                         ListRow(title: "Delete everything", tint: .destructive, action: { model.replace(with: .h2) })
                             .overlay(alignment: .bottom) { Rectangle().fill(Color.line).frame(height: 1) }
                     }
                     .padding(.top, Space.m)
+
+                    if exporting.state == .failed {
+                        CompassText(ExportCopy.failed, style: .caption, color: .ink2)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.top, Space.s)
+                            .accessibilityIdentifier("settings-export-failed")
+                    }
 
                     if !model.cloudHelpConfigured {
                         CompassText(CloudHelpCopy.notSetUpFootnote, style: .caption, color: .ink3)
@@ -109,17 +120,13 @@ struct SettingsListView: View {
         .onChange(of: timeSheet) { _, sheet in
             if sheet != nil { rhythmDraft = model.settings.rhythm }
         }
-        .exportSheet($export)
+        .exportSheet()
     }
 
     private var chevron: some View { RowChevron() }
 
-    private func startExport() {
-        let snapshot = model.snapshot
-        Task { export = ExportItems(urls: await DataExport.prepare(snapshot)) }
-    }
-
     private func leave() {
+        exporting.clearFailure()
         if model.canGoBack { model.back() } else { model.goToEntry() }
     }
 }
@@ -147,8 +154,8 @@ private struct TimeEditor: View {
 
 struct DeleteEverythingView: View {
     @Environment(AppModel.self) private var model
-    @State private var export: ExportItems?
     @State private var deleting = false
+    private var exporting: ExportSession { ExportSession.shared }
 
     var body: some View {
         let s = model.snapshot
@@ -163,20 +170,20 @@ struct DeleteEverythingView: View {
         }
         .compassSheet(isPresented: Binding(get: { true }, set: { if !$0 { model.replace(with: .h1) } }), height: 392, label: "Delete everything") {
             ConfirmSheetContent(title: "Delete everything?", message: message(s))
+            if exporting.state == .failed {
+                CompassText(ExportCopy.failed, style: .caption, color: .ink2)
+                    .padding(.top, Space.xs)
+            }
         } actions: {
-            SecondaryButton("Export first") { startExport() }
+            SecondaryButton(exporting.state.isPreparing ? ExportCopy.preparing : "Export first") { exporting.start(model.snapshot) }
+                .disabled(exporting.state.isPreparing)
             PrimaryButton("Delete everything", role: .destructive) {
                 guard !deleting else { return }
                 deleting = true
                 model.eraseEverything()
             }
         }
-        .exportSheet($export)
-    }
-
-    private func startExport() {
-        let snapshot = model.snapshot
-        Task { export = ExportItems(urls: await DataExport.prepare(snapshot)) }
+        .exportSheet()
     }
 
     /// "212 steps, 186 memos and 2 past goals, on this iPhone and in iCloud. This can’t be undone."
@@ -185,7 +192,8 @@ struct DeleteEverythingView: View {
         let parts = [plural(s.totalSteps, "step", "steps"), plural(s.memoCount, "memo", "memos"),
                      plural(s.pastGoals.count, "past goal", "past goals")]
         let list = parts.dropLast().joined(separator: ", ") + " and " + parts.last!
-        let place = (model.fixture != nil || LiveSync.iCloudInUse) ? "on this iPhone and in iCloud" : "on this iPhone"
+        let device = "on this \(SyncDevice.model)"
+        let place = (model.fixture != nil || LiveSync.iCloudInUse) ? "\(device) and in iCloud" : device
         return "\(list), \(place). This can’t be undone."
     }
 }
@@ -214,12 +222,36 @@ struct ExportShareSheet: UIViewControllerRepresentable {
     }
 }
 
+/// The export rows' words (spec silent; docs/DESIGN_DEVIATIONS.md).
+enum ExportCopy {
+    static let preparing = "Preparing…"
+    static let failed = "Compass couldn’t make the export. Nothing was changed. Try again."
+}
+
 extension View {
-    /// Share sheet for "Export everything" / "Export first", removing its temporary files afterwards.
-    func exportSheet(_ export: Binding<ExportItems?>) -> some View {
-        sheet(item: export, onDismiss: { DataExport.cleanUp() }) { items in
-            ExportShareSheet(items: items.urls).ignoresSafeArea()
-        }
+    /// Share sheet for "Export everything" / "Export first" once `ExportSession` has files (never an empty
+    /// one), removing its temporary files afterwards.
+    func exportSheet() -> some View { modifier(ExportSheetPresenter()) }
+}
+
+private struct ExportSheetPresenter: ViewModifier {
+    @State private var items: ExportItems?
+    private var session: ExportSession { ExportSession.shared }
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(item: $items, onDismiss: {
+                DataExport.cleanUp()
+                session.shareSheetClosed()
+            }) { items in
+                ExportShareSheet(items: items.urls).ignoresSafeArea()
+            }
+            .onChange(of: session.state) { _, state in present(state) }
+            .onAppear { present(session.state) }
+    }
+
+    private func present(_ state: ExportState) {
+        if items == nil, let urls = state.readyURLs { items = ExportItems(urls: urls) }
     }
 }
 

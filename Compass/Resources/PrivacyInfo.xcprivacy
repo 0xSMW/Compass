@@ -10,7 +10,9 @@
   - Required-reason APIs:
     UserDefaults (CA92.1): the app's own settings (sound, notice dismissed, last time zone).
     File timestamps (C617.1): copying recordings in and out of the app's iCloud container keeps their
-      creation/modification dates (ICloudDrive.swift).
+      creation/modification dates (ICloudDrive.swift); the store file's stamp in the App Group container
+      tells a widget write from the app's (CompassCore Store.swift). The widget extension has its own
+      manifest (CompassWidget/PrivacyInfo.xcprivacy).
     Disk space (E174.1): free space is checked before a recording starts, so audio can be written
       (I4 "Your iPhone is full").
 -->

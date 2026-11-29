@@ -6,7 +6,8 @@ import CompassCore
 /// - `-screen <ID>`: open straight into that screen's fixture state (`Fixtures.fixture(for:)`), with an
 ///   in-memory store and fake services. IDs are the board IDs: `A4k`, `C11b`, `D1L` (case-insensitive).
 /// - `-variant <name>`: with `-screen`, a state the boards don't draw (`ScreenVariant`): the A1 restore
-///   question, the H1 "Reminders" row. Screenshot extras only.
+///   question, the H1 "Reminders" row, "Update Compass", A7 without iCloud, H1 exporting / export failed.
+///   Screenshot extras only.
 /// - `-ax5`: force the largest accessibility text size. Implied for the "largest" states
 ///   (A8, B8, C11, C11b, D7, D8, E6).
 /// - `-uitest`: deterministic rendering for screenshots (motion reduced, no persistence).
@@ -82,4 +83,12 @@ enum ScreenVariant: String, Equatable {
     case restoreChoice = "restore-choice"
     /// H1 with the "Reminders · Off" row (reminders off after "Not now", or not allowed by iOS).
     case remindersOff = "reminders-off"
+    /// The store came from a newer Compass: "Update Compass" instead of any screen (with `-screen A1`).
+    case updateRequired = "update-required"
+    /// A7 when iCloud isn't in use on this device ("History stays on this iPhone…").
+    case iCloudOff = "icloud-off"
+    /// H1 while the export is being prepared ("Export everything · Preparing…", row disabled).
+    case exporting = "exporting"
+    /// H1 after an export failed (the line under the list).
+    case exportFailed = "export-failed"
 }

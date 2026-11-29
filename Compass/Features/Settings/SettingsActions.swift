@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import CompassCore
 
 extension AppModel {
@@ -54,6 +55,40 @@ enum DataEraser {
         let fm = FileManager.default
         guard let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { return }
         for item in items { try? fm.removeItem(at: item) }
+    }
+}
+
+/// The one export in progress, for H1's "Export everything" and H2's "Export first". Process-wide
+/// (`static let shared`) because every export writes the one temporary folder `DataExport.root`: a second
+/// export's clean-up would delete the first one's files mid-zip, so a tap while preparing does nothing.
+@MainActor
+@Observable
+final class ExportSession {
+    static let shared = ExportSession()
+
+    /// CompassCore `ExportState`: idle → preparing → ready (share sheet) or failed (said under the row).
+    var state: ExportState = .idle
+
+    /// Start an export of `snapshot` unless one is being prepared. An empty result is a failure: never an
+    /// empty share sheet.
+    func start(_ snapshot: CompassSnapshot) {
+        guard let next = state.start() else { return }
+        state = next
+        Task {
+            let urls = await DataExport.prepare(snapshot)
+            state = ExportState.finished(urls)
+            if state == .failed { Feedback.announce(ExportCopy.failed) }
+        }
+    }
+
+    /// The share sheet closed (its files are removed by `exportSheet`).
+    func shareSheetClosed() {
+        if state.readyURLs != nil { state = .idle }
+    }
+
+    /// Leaving Settings forgets a failure.
+    func clearFailure() {
+        if state == .failed { state = .idle }
     }
 }
 

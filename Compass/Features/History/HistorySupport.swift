@@ -86,7 +86,7 @@ extension AppModel {
 
 /// Dates in the user's locale (the calendar's: `Locale.current` live, en_GB in the screenshot fixtures,
 /// so screenshots still read "Saturday, 7 Nov"). `format` is the board's en_GB pattern; it is used as a
-/// template, so another locale gets its own order and punctuation ("Sat, Nov 7"). Times stay 24-hour.
+/// template, so another locale gets its own order and punctuation ("Sat, Nov 7"), and times its own clock.
 enum HistoryFormat {
     static func formatter(_ format: String, calendar: Calendar) -> DateFormatter {
         let f = DateFormatter()
@@ -116,9 +116,9 @@ enum HistoryFormat {
         formatter("EEEE", calendar: calendar).string(from: key.date(in: calendar, hour: 12))
     }
 
-    /// "21:14" — always 24-hour.
+    /// "21:14" in the fixtures (en_GB); the locale's clock live, so "9:14 PM" with 12-hour time.
     static func time(_ date: Date, calendar: Calendar) -> String {
-        formatter("HH:mm", calendar: calendar).string(from: date)
+        formatter("jmm", calendar: calendar).string(from: date)
     }
 
     /// "14 Apr"

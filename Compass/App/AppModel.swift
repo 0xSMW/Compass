@@ -359,7 +359,7 @@ final class AppModel {
     }
 
     func addNote(_ text: String, duration: TimeInterval? = nil) {
-        updateToday { $0.notes.append(Note(text: text, duration: duration, createdAt: now, device: "This iPhone")) }
+        updateToday { $0.notes.append(Note(text: text, duration: duration, createdAt: now, device: SyncDevice.label)) }
     }
 
     func saveReflection(_ reflection: Reflection) { updateToday { $0.reflection = reflection } }

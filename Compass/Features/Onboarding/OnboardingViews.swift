@@ -420,6 +420,9 @@ struct OnboardingRhythmView: View {
 struct OnboardingPrivacyView: View {
     @Environment(AppModel.self) private var model
     private var draft: OnboardingDraft { model.onboardingDraft }
+    /// What sync can do on this device now (`LiveSync.iCloudInUse`), re-read while A7 is up: the iCloud
+    /// container is looked up off the main thread, and the user may sign in meanwhile.
+    @State private var iCloudInUse = true
 
     var body: some View {
         FlowScreen {
@@ -446,13 +449,19 @@ struct OnboardingPrivacyView: View {
                                 .padding(.top, -6)
                         }
                     }
-                    line(.sync) { CompassText("History syncs through your iCloud.") }
+                    line(.sync) { CompassText(SyncCopy.privacyLine(iCloudInUse: iCloudInUse, device: SyncDevice.model)) }
                 }
                 .padding(.top, Space.l)
             }
             .scrollingRegion(.custom(top: 128, bottom: 668))
 
             ButtonDock(primary: "Start", onPrimary: { model.onboardingFinish(draft) })
+        }
+        .task {
+            while !Task.isCancelled {
+                if iCloudInUse != model.syncUsesICloud { iCloudInUse = model.syncUsesICloud }
+                try? await Task.sleep(for: .seconds(1))
+            }
         }
     }
 
@@ -462,5 +471,23 @@ struct OnboardingPrivacyView: View {
             content().frame(maxWidth: .infinity, alignment: .leading)
         }
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// A7's sync line: what is true on this device, not what the board assumes.
+enum SyncCopy {
+    /// "History syncs through your iCloud." (the board) when iCloud is in use; otherwise where history is.
+    static func privacyLine(iCloudInUse: Bool, device: String) -> String {
+        iCloudInUse ? "History syncs through your iCloud."
+                    : "History stays on this \(device). It syncs once iCloud Drive is on."
+    }
+}
+
+extension AppModel {
+    /// iCloud carries history for this install: `LiveSync.iCloudInUse` live; the board's "on" in screenshot
+    /// runs, except the `-variant icloud-off` extra.
+    var syncUsesICloud: Bool {
+        if fixture != nil { return launch.variant != .iCloudOff }
+        return LiveSync.iCloudInUse
     }
 }

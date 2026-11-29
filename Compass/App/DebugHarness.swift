@@ -55,9 +55,18 @@ enum LaunchHarness {
 
     /// After the model is built: the parts of a `-variant` that live in session state.
     static func prepare(_ model: AppModel) {
-        if model.launch.variant == .restoreChoice {
+        switch model.launch.variant {
+        case .restoreChoice?:
             model.restoreRouting.foundSummary = BackupSummary(snapshot: Fixtures.restorableSnapshot)
             model.restoreRouting.choosing = true
+        case .updateRequired?:
+            model.storeProblem = StoreProblem(kind: .newerSchema(CompassSnapshot.currentSchema + 1), quarantinedCopy: nil)
+        case .exporting?:
+            ExportSession.shared.state = .preparing
+        case .exportFailed?:
+            ExportSession.shared.state = .failed
+        case .remindersOff?, .iCloudOff?, nil:
+            break
         }
     }
 }

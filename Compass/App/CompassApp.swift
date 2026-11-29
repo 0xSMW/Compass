@@ -29,7 +29,14 @@ struct RootView: View {
         let reduced = reduceMotion || model.launch.uiTest
         ZStack {
             Color.ground.ignoresSafeArea()
-            ScreenRegistry.view(for: model.current)
+            Group {
+                // Data from a newer Compass: only "Update Compass" (StoreProblemAlert.swift), never onboarding.
+                if StoreProblemPresentation.of(model.storeProblem) == .blockingUpdateScreen {
+                    StoreUpdateRequiredView()
+                } else {
+                    ScreenRegistry.view(for: model.current)
+                }
+            }
                 .id(model.current)
                 .transition(.opacity)
                 .accessibilityElement(children: .contain)
@@ -40,6 +47,7 @@ struct RootView: View {
         }
         .animation(Motion.animation(Motion.turnTaking, reduced: reduced), value: model.current)
         .environment(\.motionReduced, reduced)
+        .environment(\.timeLocale, model.calendar.locale ?? .autoupdatingCurrent)
         .transformEnvironment(\.dynamicTypeSize) { size in
             if model.launch.forceAX5 { size = .accessibility5 }
         }

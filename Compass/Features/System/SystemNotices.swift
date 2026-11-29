@@ -9,26 +9,32 @@ struct SystemNotificationsNotice: View {
     var rhythm: Rhythm
     var onTurnOn: () -> Void
     var onDismiss: () -> Void
+    @Environment(\.timeLocale) private var timeLocale
 
     var body: some View {
-        Notice(icon: .bell, text: "\(rhythm.morning.description) and \(rhythm.evening.description) can’t reach you.",
+        Notice(icon: .bell, text: "\(rhythm.morning.text(locale: timeLocale)) and \(rhythm.evening.text(locale: timeLocale)) can’t reach you.",
                actions: [NoticeAction(title: "Turn on", label: "Turn on notifications", action: onTurnOn)],
                layout: .inline, onDismiss: onDismiss)
     }
 }
 
-/// I3 · "You’re in Tokyo. Today and your 07:00 and 21:00 now follow Tokyo time." · OK · Keep Bangkok time.
+/// I3 · "Your phone is on Japan Standard Time. Today and your 07:00 and 21:00 now follow it." · OK ·
+/// Keep Indochina Time. The board names cities ("You’re in Tokyo"), but a zone identifier's city is rarely
+/// where the user is (Boston is America/New_York), so the notice names the zone (`TimeZoneNoticeCopy`,
+/// docs/DESIGN_DEVIATIONS.md).
 struct SystemTimeZoneNotice: View {
     var change: TimeZoneChange
     var rhythm: Rhythm
     var onOK: () -> Void
     var onKeep: () -> Void
+    @Environment(\.timeLocale) private var timeLocale
 
     var body: some View {
-        Notice(icon: .globe,
-               text: "You’re in \(change.currentCity). Today and your \(rhythm.morning.description) and \(rhythm.evening.description) now follow \(change.currentCity) time.",
-               actions: [NoticeAction(title: "OK", label: "OK, follow \(change.currentCity) time", action: onOK),
-                         NoticeAction(title: "Keep \(change.previousCity) time", action: onKeep)])
+        let copy = TimeZoneNoticeCopy(change: change, morning: rhythm.morning.text(locale: timeLocale),
+                                      evening: rhythm.evening.text(locale: timeLocale), locale: timeLocale)
+        Notice(icon: .globe, text: copy.text,
+               actions: [NoticeAction(title: "OK", label: copy.okLabel, action: onOK),
+                         NoticeAction(title: copy.keepTitle, action: onKeep)])
     }
 }
 

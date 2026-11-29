@@ -120,6 +120,14 @@ public enum MorningRules {
     /// Why it matters (B7): kept as said, tidied like an intention.
     public static func why(from spoken: String) -> String { intention(from: spoken) }
 
+    /// A step idea (or "no idea") came back from cloud help. It may only change the screen if the user is
+    /// still waiting for it: on the screen that asked (B3, B6), with the same request, not recording or
+    /// typing. Otherwise it is dropped: a late reply never replaces B2 with B3 mid-recording, nor
+    /// follows the user to a screen they chose (Skip, Close, "Say my own step").
+    public static func acceptsIdeaReply(requestedOn: ScreenID, current: ScreenID, requestIsCurrent: Bool, recording: Bool) -> Bool {
+        requestIsCurrent && !recording && requestedOn == current && [.b3, .b6].contains(current)
+    }
+
     /// The meta line under a suggested step: "Keep close friends · 1 step this week",
     /// "Earn my first million · about 2 minutes". Counts are totals, never streaks.
     public static func planMeta(partTitle: String?, hint: String?, stepsThisWeek: Int) -> String {

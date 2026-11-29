@@ -12,8 +12,10 @@ the repo ships **no server**. This document is the contract a backend must meet.
   naming your own step (B4); evening reflections keep the plain transcript.
 - To point a build at a backend, set the build setting (it lands in Info.plist as
   `CompassCloudAssistEndpoint`), e.g. `xcodebuild … COMPASS_CLOUD_ASSIST_ENDPOINT=https://assist.example.com/v1`.
-  For development only, the `CompassCloudAssistEndpoint` user default overrides it
-  (`xcrun simctl spawn booted defaults write app.compass.Compass CompassCloudAssistEndpoint https://…`).
+  For development only, Debug builds read the `CompassCloudAssistEndpointOverride` user default
+  (`xcrun simctl spawn booted defaults write app.compass.Compass CompassCloudAssistEndpointOverride https://…`).
+  Release builds never read it (`#if DEBUG`; `scripts/check_harness_strings.sh` fails the Release job if
+  the key is in the binary).
 
 ## Transport
 

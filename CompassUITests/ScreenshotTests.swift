@@ -80,13 +80,19 @@ final class ScreenshotTests: XCTestCase {
     @MainActor func testH_Settings() { capture(Flow.settings.screens) }
     @MainActor func testI_System() { capture(Flow.system.screens) }
 
-    /// States no board draws, at Large and AX5: A1's "Restore from iCloud?" sheet (three actions in 376pt)
-    /// and H1 with the "Reminders" row. Each must show its actions on screen, none clipped.
+    /// States no board draws, at Large and AX5: A1's "Restore from iCloud?" sheet (three actions in 376pt),
+    /// H1 with the "Reminders" row, "Update Compass" (a newer store), A7 without iCloud, and H1's export
+    /// preparing and failed. Each must show its controls on screen, none clipped.
     @MainActor func testZ_Extras() throws {
         guard filter == nil else { throw XCTSkip("Extras run only without a SCREENS filter") }
         let extras: [(ScreenID, String, String, [String])] = [
             (.a1, "restore-choice", "A1-restore-choice", ["label == 'Restore'", "label == 'Start a new goal'", "label == 'Cancel'"]),
             (.h1, "reminders-off", "H1-reminders", ["identifier == 'settings-reminders'"]),
+            // A store from a newer Compass: the blocking screen, and no way into onboarding.
+            (.a1, "update-required", "A1-update-required", ["identifier == 'store-update-required'"]),
+            (.a7, "icloud-off", "A7-icloud-off", ["label CONTAINS 'History stays on this'", "label == 'Start'"]),
+            (.h1, "exporting", "H1-exporting", ["identifier == 'settings-export'"]),
+            (.h1, "export-failed", "H1-export-failed", ["identifier == 'settings-export-failed'"]),
         ]
         for (id, variant, name, controls) in extras {
             for ax5 in [false, true] {
@@ -105,6 +111,11 @@ final class ScreenshotTests: XCTestCase {
                     }
                     XCTAssertTrue(screen.contains(control.frame), "\(fullName): “\(label)” runs off the screen (\(control.frame))")
                     XCTAssertTrue(control.isHittable, "\(fullName): “\(label)” isn't hittable (\(control.frame))")
+                }
+                if variant == "update-required" {
+                    for title in ["Begin", "Restore from iCloud"] {
+                        XCTAssertFalse(app.buttons[title].exists, "\(fullName): “\(title)” leads into onboarding while saving is blocked")
+                    }
                 }
                 app.terminate()
             }

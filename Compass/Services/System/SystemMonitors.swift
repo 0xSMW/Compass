@@ -52,7 +52,8 @@ enum StorageMonitor {
 /// shows the day's step. Weekly repeating calendar triggers (one per weekday and kind) keep them coming
 /// while the app stays closed; tonight's step is a one-off (`NotificationPlanner.schedule`). Re-planned
 /// whenever the data, rhythm or time zone changes, on each foreground, and from a background app
-/// refresh (`ReminderRefresh`). Silent: the completion click is the app's only sound.
+/// refresh (`ReminderRefresh`). Silent by design: spec.html "One sound in the whole app: the completion
+/// click", so reminders ask for `.alert` only and carry no sound.
 @MainActor
 final class NotificationScheduler {
     private let center = UNUserNotificationCenter.current()
@@ -75,15 +76,10 @@ final class NotificationScheduler {
             content.sound = nil
             content.threadIdentifier = NotificationPlanner.identifierPrefix + reminder.kind.rawValue
             content.userInfo = ["kind": reminder.kind.rawValue, "day": reminder.day.description]
-            var components: DateComponents
-            if reminder.repeatsWeekly {
-                components = DateComponents(hour: reminder.time.hour, minute: reminder.time.minute, weekday: reminder.weekday)
-            } else {
-                components = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: reminder.date)
-            }
-            // The rhythm's zone (pinned by I3 "Keep … time", else the device's).
-            components.calendar = calendar
-            components.timeZone = calendar.timeZone
+            // Floating while the rhythm follows the phone (07:00 wherever it is now, even before Compass
+            // opens after a flight); the pinned zone's when I3 "Keep … time" pinned it (CompassCore).
+            let components = ReminderTrigger.components(for: reminder, calendar: calendar,
+                                                        pinnedZoneID: snapshot.settings.timeZoneID)
             let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: reminder.repeatsWeekly)
             // Same identifier replaces the pending request, so the text follows today's step.
             try? await center.add(UNNotificationRequest(identifier: reminder.identifier, content: content, trigger: trigger))

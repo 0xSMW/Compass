@@ -114,14 +114,34 @@ struct TodayStepWidgetView: View {
         }
     }
 
+    @ViewBuilder
     private var content: some View {
-        TodayWidgetContent(data: entry.data, layout: layout) { done in
+        if family == .accessoryRectangular, let step = entry.data.step {
+            // Lock Screen: the circle is 28pt, too small to aim at, so the whole widget is the button
+            // (the family's full bounds). Same intent and labels as the circle on the Home Screen.
+            let done = entry.data.done
             Button(intent: CompleteStepIntent(done: !done)) {
-                // The DS completion circle and check icon at the Lock Screen's 28pt.
-                TodayWidgetCircle(done: done, size: family == .accessoryRectangular ? 28 : 44)
+                TodayWidgetContent(data: entry.data, layout: layout) { done in
+                    TodayWidgetCircle(done: done, size: 28)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(done ? "Done. Tap to reopen" : "Mark step done")
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(step)
+            .accessibilityValue(done ? "Done" : "")
+            .accessibilityHint(done ? "Tap to reopen" : "Marks the step done")
+            .accessibilityAddTraits(.isButton)
+        } else {
+            TodayWidgetContent(data: entry.data, layout: layout) { done in
+                Button(intent: CompleteStepIntent(done: !done)) {
+                    // The DS completion circle and check icon at 44pt.
+                    TodayWidgetCircle(done: done, size: 44)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(done ? "Done. Tap to reopen" : "Mark step done")
+            }
         }
     }
 }

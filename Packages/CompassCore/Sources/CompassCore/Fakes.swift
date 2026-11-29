@@ -95,11 +95,18 @@ public final class FakeCloudAssist: CloudAssist, @unchecked Sendable {
     public var isEnabled: Bool
     public var isOnline: Bool
     public var summaries: [String: String]
+    /// How long a step idea takes (a slow network, tests of late replies). Cancelling the waiting task
+    /// ends it early with `CancellationError`, like a cancelled URL request.
+    public var suggestionDelay: TimeInterval
+    /// Step ideas asked for so far.
+    public private(set) var suggestionRequests = 0
 
-    public init(isEnabled: Bool = true, isOnline: Bool = true, summaries: [String: String] = Fixtures.summaries) {
+    public init(isEnabled: Bool = true, isOnline: Bool = true, summaries: [String: String] = Fixtures.summaries,
+                suggestionDelay: TimeInterval = 0) {
         self.isEnabled = isEnabled
         self.isOnline = isOnline
         self.summaries = summaries
+        self.suggestionDelay = suggestionDelay
     }
 
     private func check() throws {
@@ -116,6 +123,8 @@ public final class FakeCloudAssist: CloudAssist, @unchecked Sendable {
     }
 
     public func suggestStep(goal: Goal, part: GoalPart?, size: StepSize, recent: [Day]) async throws -> StepIdea {
+        suggestionRequests += 1
+        if suggestionDelay > 0 { try await Task.sleep(nanoseconds: UInt64(suggestionDelay * 1_000_000_000)) }
         try check()
         switch (part?.symbol, size) {
         case (_, .smaller): return StepIdea(title: Fixtures.smallerStepTitle, partID: part?.id, size: .smaller)

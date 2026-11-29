@@ -334,9 +334,31 @@ synchronous.
 - Recording: `LiveAudioRecorder` ends a take on interruption/route loss and keeps it for `stop()`; the level
   stream finishing while listening makes `VoiceCapture` call `onSilence` (save as after a pause).
 - Reminders: weekly repeating calendar triggers (`NotificationPlanner.schedule`) plus a background app refresh
-  (`ReminderRefresh`, task id in project.yml).
-- Export: one zip in `tmp/CompassExport`, removed after the share sheet (`DataExport`).
-- `Compass/Resources/PrivacyInfo.xcprivacy` lists the required-reason APIs; update it with new API use.
+  (`ReminderRefresh`, task id in project.yml). Trigger components come from CompassCore `ReminderTrigger`:
+  floating (no time zone, the device's calendar) while the rhythm follows the phone, so after a flight 07:00
+  fires at 07:00 local before Compass is opened; the pinned zone when I3 "Keep … time" pinned it. Silent
+  (spec: one sound in the app). Not re-planned while a newer store blocks saving.
+- Time zones (I3): the notice names the zone, not the identifier's city (`TimeZoneNoticeCopy`,
+  `TimeZoneRules.zoneName`: "Eastern Time", never "New York" for a phone in Boston).
+- Times on screen follow the 12/24-hour setting: `TimeOfDay.text(locale:)` with `\.timeLocale`, which
+  `RootView` sets from `model.calendar.locale` (autoupdating live, en_GB in fixtures, so screenshots keep
+  "07:00"); History uses the `jmm` template.
+- Export: one zip in `tmp/CompassExport`, removed after the share sheet (`DataExport`). One export at a
+  time for H1 and H2 (`ExportSession.shared`, CompassCore `ExportState`): the row is disabled and reads
+  "Preparing…" meanwhile, a failure is said under it, and an empty result never opens a share sheet.
+- Store from a newer Compass: `StoreProblemPresentation.of(problem)` (Core) is `.blockingUpdateScreen`, so
+  `RootView` shows only `StoreUpdateRequiredView` ("Update Compass"; no onboarding, Today or sync); the file
+  and its quarantined copy are kept. An unreadable file is `.alertOnce` (`StoreProblemAlert`).
+- Cloud help endpoint: the Info.plist value; the `CompassCloudAssistEndpointOverride` user default is read
+  in Debug only, and the Release job checks the key is absent from the binary.
+- Morning step ideas never block navigation: Skip opens B3 at once ("Finding a step…"); the request is
+  cancelled when the user records, types or leaves, and a late reply is dropped unless
+  `MorningRules.acceptsIdeaReply` (still on the screen that asked, same request, not recording).
+- Device names on new notes and the why: `SyncDevice.label` ("This iPad" on an iPad).
+- A7's sync line says what `LiveSync.iCloudInUse` reports (`SyncCopy`).
+- `Compass/Resources/PrivacyInfo.xcprivacy` lists the required-reason APIs; update it with new API use. The
+  widget extension has its own `CompassWidget/PrivacyInfo.xcprivacy` (file timestamps only, through
+  CompassCore's store stamp); CI checks both are in their bundles.
 
 ## Rules for flow agents
 
@@ -387,8 +409,9 @@ synchronous.
   `.stepTitle`, `.noteText`, `.reflectionSummary`, `.longStepTitle`, `.pitchStepTitle`, …
 - Launch args: `-screen <ID>` loads the fixture into `AppModel` (in-memory store, fake services, fixed
   clock) and shows that screen; `-ax5` forces Dynamic Type AX5 (automatic for A8, B8, C11, C11b, D7, D8,
-  E6); `-uitest` forces reduced motion; `-variant restore-choice|reminders-off` (with `-screen A1`/`H1`)
-  draws a state no board shows, for the screenshot extras. Without `-screen`, the app loads the JSON store
+  E6); `-uitest` forces reduced motion; `-variant restore-choice|reminders-off|update-required|icloud-off|
+  exporting|export-failed` (with `-screen A1`/`H1`/`A1`/`A7`/`H1`/`H1`) draws a state no board shows, for
+  the screenshot extras. Without `-screen`, the app loads the JSON store
   and opens on `ScreenID.entry(for: model.phase, today:)`.
 - The harness is **Debug only**: `LaunchOptions.parse()` returns the defaults in Release, and
   `LaunchHarness` (fixture and fake wiring), `MovableClock` and `TapThroughClockControl`
@@ -503,10 +526,14 @@ note → 21:05 → D1 → D5 and fails on any broken hop:
 2. `app` (macos-26, Xcode 26.6): `xcodegen generate`, build app + widget + UI tests on the iPhone 16e
    simulator (iOS 26.2, 390×844 pt; falls back to 17e), run `CompassTests` (unit), run `ScreenshotTests`, scale each PNG to
    390×844 with `sips`, commit `renders/ios/<ID>.png` (+ `README.txt` with run URL) back to the branch
-   with `[skip ci]`. `ScreenshotTests.testZ_Extras` adds `renders/ios/extra/` (A1's restore question and
-   H1's Reminders row, at Large and AX5) and checks their controls are on screen. The tap-through test
-   and the iPhone SE keyboard pass (`renders/ios-se/`) run in the same job.
-3. `release` (macos-26): Release build without the test harness (above).
+   with `[skip ci]`. `ScreenshotTests.testZ_Extras` adds `renders/ios/extra/` (A1's restore question,
+   H1's Reminders row, Update Compass, A7 without iCloud, H1 exporting / export failed, at Large and AX5)
+   and checks their controls are on screen. The tap-through test runs in the same job, and the privacy
+   step checks the app's and the widget's manifests.
+3. `small` (macos-26, in parallel with `app`): an iPhone SE simulator (375×667 pt) runs the keyboard pass
+   (`renders/ios-se/A4k|B5|C10.png`) and all 66 screens (`renders/ios-se/all/`, no extras), published by
+   the `screenshots` job with the rest.
+4. `release` (macos-26): Release build without the test harness (above).
 
 Last green run: https://github.com/0xSMW/Compass/actions/runs/43740739724 (66/66 screenshots).
 `renders/ios/README.txt` names the run and commit that produced the current PNGs.
