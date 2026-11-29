@@ -540,7 +540,11 @@ keyboards with `KeyboardPlaceholder().region(.keyboard)`. `.scrollingRegion(_:)`
 outgrow its region at large sizes: it sits on the region's lines, and scrolls inside it (starting at the top)
 instead of running into the dock (A1, A2, A5–A7, R1–R3, F2, F3, G2, B1's goal). `SubjectLine` stops at the
 spec's three lines (tail truncation). `TodayScaffold(onHistory:onSettings:
-trailing:header:notes:card:dock:overlay:)`; `trailing` swaps Settings for a visible escape (C10 "Cancel").
+trailing:header:notes:card:dock:overlay:)`; `trailing` swaps Settings for a visible escape (C10 "Cancel"). On
+screens shorter than 740pt (`TodayLayout`, iPhone SE) the card and dock sit 84pt lower (the home-indicator
+margin a Home-button phone doesn't need) and the notes row scrolls with the header, so the goal is never
+clipped at rest; 844 keeps the boards' frame. `.fadesBottomWhenClipped(trailingPadding:)` fades a scroll
+view's cut last 48pt until scrolled (G1 on short phones).
 
 **Sheets.** `CompassSheet(height:label:dismissTitle:contentTop:onDismiss:content:actions:)` /
 `.compassSheet(isPresented:…) { content } actions: { … }`. `height` is the board's height at Large; the sheet

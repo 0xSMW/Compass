@@ -116,6 +116,9 @@ struct YourGoalView: View {
             }
             .scrollIndicators(.hidden)
             .scrollBounceBehavior(.basedOnSize)
+            // Taller than a short phone (iPhone SE): the cut row fades until scrolled; the 48 under the last row
+            // clears the home indicator once scrolled to the end.
+            .fadesBottomWhenClipped(trailingPadding: Space.xl)
             .region(.custom(top: 128, bottom: 844, inset: 0))
 
             NavBar(

@@ -1,4 +1,5 @@
 import SwiftUI
+import CompassCore
 
 /// The screen's own coordinates inside a `FlowScreen` (the frame `ScreenMetrics` and `.region` work in),
 /// for views that measure where they sit (`UnderlineField`'s line budget).
@@ -50,7 +51,8 @@ struct FlowScreen<Content: View>: View {
 /// Today: header grows down from 128 in its own scroll region (104 → 24 above the notes row);
 /// the stack (notes row + step card) grows up from 656; the dock (keyboard + Note) is fixed at 680–744.
 /// History sits top-left and Settings top-right on every Today state. The nav turns solid only once
-/// the header is scrolled (C11b).
+/// the header is scrolled (C11b). On short phones (`TodayLayout`, iPhone SE) the card and dock sit lower
+/// and the notes row scrolls with the header, so the goal is never clipped at rest.
 struct TodayScaffold<Header: View, Notes: View, Card: View, Dock: View, Overlay: View>: View {
     var onHistory: () -> Void
     var onSettings: () -> Void
@@ -67,6 +69,8 @@ struct TodayScaffold<Header: View, Notes: View, Card: View, Dock: View, Overlay:
     @State private var scrolled = false
     /// The header overflows its region and isn't scrolled to the end: fade the last 48pt (C11).
     @State private var clipped = false
+    /// The header region's height (compact: the notes row sits at its bottom while everything fits).
+    @State private var containerHeight: CGFloat = 0
 
     init(
         onHistory: @escaping () -> Void,
@@ -92,55 +96,29 @@ struct TodayScaffold<Header: View, Notes: View, Card: View, Dock: View, Overlay:
 
     var body: some View {
         FlowScreen {
-            VStack(spacing: Space.m) {
-                ScrollViewReader { reader in
-                    ScrollView {
-                        VStack(spacing: 0) {
-                            VStack(alignment: .leading, spacing: 0) {
-                                header
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, Space.inset)
-                            .padding(.vertical, Space.m)
-                            // After the bottom padding, so "scrolled to end" clears the notes row by 24 (C11b).
-                            Color.clear.frame(height: 0).id("todayHeaderEnd")
-                        }
+            ScreenMetricsReader { metrics in
+                // Short phones (iPhone SE): the card and dock move into the unused bottom margin and the notes
+                // row scrolls with the header, so the goal is never clipped at rest (`TodayLayout`).
+                let compact = TodayLayout.isCompact(screenHeight: Double(metrics.size.height))
+                let shift = CGFloat(TodayLayout.bottomShift(screenHeight: Double(metrics.size.height),
+                                                            safeBottom: Double(metrics.safeArea.bottom)))
+                VStack(spacing: Space.m) {
+                    headerScroll(compact: compact)
+                    VStack(alignment: .leading, spacing: Space.m) {
+                        if !compact { notes }
+                        card
                     }
-                    .scrollIndicators(.hidden)
-                    .scrollBounceBehavior(.basedOnSize)
-                    .onScrollGeometryChange(for: Bool.self) { geo in
-                        geo.contentOffset.y + geo.contentInsets.top > 1
-                    } action: { _, isScrolled in
-                        scrolled = isScrolled
-                    }
-                    .onScrollGeometryChange(for: Bool.self) { geo in
-                        // The last 24 is padding: fade only once words are cut off.
-                        geo.contentOffset.y + geo.containerSize.height < geo.contentSize.height - Space.m - 1
-                    } action: { _, isClipped in
-                        clipped = isClipped
-                    }
-                    .mask {
-                        VStack(spacing: 0) {
-                            Color.black
-                            LinearGradient(colors: [.black, clipped && !forceScrolledToEnd ? .clear : .black],
-                                           startPoint: .top, endPoint: .bottom)
-                                .frame(height: 48)
-                        }
-                    }
-                    .onAppear {
-                        if forceScrolledToEnd {
-                            DispatchQueue.main.async { reader.scrollTo("todayHeaderEnd", anchor: .bottom) }
-                        }
-                    }
+                    .padding(.horizontal, Space.inset)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
-                VStack(alignment: .leading, spacing: Space.m) {
-                    notes
-                    card
+                .region(.custom(top: 104, bottom: 656 + shift, inset: 0))
+
+                if compact {
+                    dock.frame(height: 744 - 680).region(.custom(top: 680 + shift, bottom: 744 + shift, inset: Space.inset))
+                } else {
+                    dock.region(.todayDock)
                 }
-                .padding(.horizontal, Space.inset)
-                .fixedSize(horizontal: false, vertical: true)
             }
-            .region(.custom(top: 104, bottom: 656, inset: 0))
 
             NavBar(
                 leading: .text("History", action: onHistory),
@@ -150,9 +128,67 @@ struct TodayScaffold<Header: View, Notes: View, Card: View, Dock: View, Overlay:
             )
             .region(.nav)
 
-            dock.region(.todayDock)
-
             overlay
+        }
+    }
+
+    /// The header's scroll region (104 → 24 above the stack). Compact: the notes row scrolls with it,
+    /// bottom-anchored above the card while everything fits.
+    private func headerScroll(compact: Bool) -> some View {
+        ScrollViewReader { reader in
+            ScrollView {
+                VStack(spacing: 0) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        header
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, Space.inset)
+                    .padding(.vertical, Space.m)
+                    if compact {
+                        Spacer(minLength: 0)
+                        VStack(alignment: .leading, spacing: Space.m) {
+                            notes
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, Space.inset)
+                    }
+                    // After the bottom padding, so "scrolled to end" clears the notes row by 24 (C11b).
+                    Color.clear.frame(height: 0).id("todayHeaderEnd")
+                }
+                .frame(minHeight: compact ? containerHeight : nil, alignment: .top)
+            }
+            .scrollIndicators(.hidden)
+            .scrollBounceBehavior(.basedOnSize)
+            .onScrollGeometryChange(for: CGFloat.self) { geo in
+                geo.containerSize.height
+            } action: { _, height in
+                containerHeight = height
+            }
+            .onScrollGeometryChange(for: Bool.self) { geo in
+                geo.contentOffset.y + geo.contentInsets.top > 1
+            } action: { _, isScrolled in
+                scrolled = isScrolled
+            }
+            .onScrollGeometryChange(for: Bool.self) { geo in
+                // The header's last 24 is padding: fade only once words are cut off. Compact ends on the
+                // notes row, so any cut counts.
+                geo.contentOffset.y + geo.containerSize.height < geo.contentSize.height - (compact ? 0 : Space.m) - 1
+            } action: { _, isClipped in
+                clipped = isClipped
+            }
+            .mask {
+                VStack(spacing: 0) {
+                    Color.black
+                    LinearGradient(colors: [.black, clipped && !forceScrolledToEnd ? .clear : .black],
+                                   startPoint: .top, endPoint: .bottom)
+                        .frame(height: 48)
+                }
+            }
+            .onAppear {
+                if forceScrolledToEnd {
+                    DispatchQueue.main.async { reader.scrollTo("todayHeaderEnd", anchor: .bottom) }
+                }
+            }
         }
     }
 }

@@ -219,6 +219,36 @@ extension View {
     }
 }
 
+extension View {
+    /// On a `ScrollView` whose content runs past its bottom (G1 on iPhone SE): fade the last 48pt until it
+    /// is scrolled to the end, so a row cut at the edge reads as "more below" (Today's header does the
+    /// same, C11). `trailingPadding` is the content's own bottom padding: no fade while only that is cut.
+    func fadesBottomWhenClipped(trailingPadding: CGFloat = 0) -> some View {
+        modifier(BottomFadeWhenClipped(trailingPadding: trailingPadding))
+    }
+}
+
+private struct BottomFadeWhenClipped: ViewModifier {
+    let trailingPadding: CGFloat
+    @State private var clipped = false
+
+    func body(content: Content) -> some View {
+        content
+            .onScrollGeometryChange(for: Bool.self) { geo in
+                geo.contentOffset.y + geo.containerSize.height < geo.contentSize.height - trailingPadding - 1
+            } action: { _, isClipped in
+                clipped = isClipped
+            }
+            .mask {
+                VStack(spacing: 0) {
+                    Color.black
+                    LinearGradient(colors: [.black, clipped ? .clear : .black], startPoint: .top, endPoint: .bottom)
+                        .frame(height: 48)
+                }
+            }
+    }
+}
+
 /// Reads the screen's metrics inside a `FlowScreen` (keyboard-relative lines, real size), for layouts
 /// that reflow on small phones: `ScreenMetricsReader { m in … }`.
 struct ScreenMetricsReader<Content: View>: View {
