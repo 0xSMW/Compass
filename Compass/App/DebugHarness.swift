@@ -48,6 +48,7 @@ enum LaunchHarness {
         case .lookBack?: f.now = Fixtures.date(Fixtures.todayKey, 21, 10)
         default: break
         }
+        applyText(launch.variant, to: &f)
         let fixedNow = f.now
         return HarnessSetup(
             fixture: f, snapshot: f.snapshot, conditions: f.conditions, calendar: f.calendar,
@@ -57,6 +58,28 @@ enum LaunchHarness {
             transcriber: FakeSpeechTranscriber(permission: f.conditions.speech, fails: f.conditions.transcriptionFails),
             cloud: FakeCloudAssist(isEnabled: f.snapshot.settings.cloudAssist, isOnline: f.conditions.online),
             path: [id])
+    }
+
+    /// The data side of the typing and long-text variants (`ScreenVariant`).
+    private static func applyText(_ variant: ScreenVariant?, to f: inout ScreenFixture) {
+        let key = Fixtures.todayKey
+        switch variant {
+        case .longText:
+            f.snapshot.goal?.text = "Build a calm, profitable studio that pays everyone fairly, stay strong enough to run with my kids every weekend, and keep close friends close even in the busy months."
+            if f.snapshot.day(key)?.intention != nil {
+                f.snapshot.updateDay(key) {
+                    $0.intention?.text = "Patient with the team, calm when the numbers come in, honest with Lena about the pilot, and home by seven so the kids get a proper evening with me."
+                }
+            }
+        case .addWords:
+            // A voice note whose words didn't come through (speech off): it opens on "Add words".
+            let note = Fixtures.note
+            f.snapshot.updateDay(key) { $0.notes = [Note(id: note.id, text: "", duration: note.duration, createdAt: note.createdAt)] }
+        case .noteUnderNotice:
+            f.snapshot.updateDay(key) { $0.notes = [Fixtures.note] }
+        default:
+            break
+        }
     }
 
     /// After the model is built: the parts of a `-variant` that live in session state.
@@ -71,10 +94,35 @@ enum LaunchHarness {
             ExportSession.shared.state = .preparing
         case .exportFailed?:
             ExportSession.shared.state = .failed
-        case .remindersOff?, .iCloudOff?, nil:
+        // Data-only variants (`setup`), or ones the screens read themselves.
+        default:
             break
         }
         if model.launch.variant == .lookBack { model.eveningClosedOn = model.todayKey }
+    }
+}
+
+/// `-variant` keyboard states: CI's simulator shows no software keyboard, so the harness draws one where
+/// the system's would be (`ScreenMetrics.estimatedKeyboardHeight`) and tells `KeyboardFrame` it is up, so
+/// sheets ride on it and lifted actions sit above it exactly as with the real keys.
+struct SimulatedKeyboard: View {
+    var body: some View {
+        GeometryReader { outer in
+            let metrics = ScreenMetrics(size: outer.size, safeArea: outer.safeAreaInsets)
+            GeometryReader { inner in
+                let height = metrics.estimatedKeyboardHeight
+                KeyboardPlaceholder()
+                    .frame(height: height)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                    .onAppear {
+                        let frame = inner.frame(in: .global)
+                        KeyboardFrame.shared.simulate(top: frame.maxY - height)
+                    }
+            }
+            .ignoresSafeArea()
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 

@@ -11,7 +11,17 @@ final class KeyboardFrame {
     static let shared = KeyboardFrame()
 
     /// Top of the visible keyboard in screen points; nil when it is down.
-    private(set) var top: CGFloat?
+    var top: CGFloat? { simulatedTop ?? systemTop }
+
+    /// What the system keyboard reports.
+    private var systemTop: CGFloat?
+    /// A keyboard drawn by the screenshot harness (`-variant` keyboard states; CI's simulator shows no
+    /// software keyboard). Wins over the system's while set. Never set outside the Debug harness.
+    private(set) var simulatedTop: CGFloat?
+
+    func simulate(top: CGFloat?) {
+        if simulatedTop != top { simulatedTop = top }
+    }
 
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
 
@@ -30,9 +40,9 @@ final class KeyboardFrame {
         let screenHeight = UIApplication.shared.connectedScenes.lazy
             .compactMap { ($0 as? UIWindowScene)?.screen.bounds.height }.first ?? .greatestFiniteMagnitude
         guard let end, end.height > 0, end.minY < screenHeight else {
-            if top != nil { top = nil }
+            if systemTop != nil { systemTop = nil }
             return
         }
-        if top != end.minY { top = end.minY }
+        if systemTop != end.minY { systemTop = end.minY }
     }
 }

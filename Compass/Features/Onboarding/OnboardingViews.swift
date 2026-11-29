@@ -220,7 +220,6 @@ struct OnboardingReviewView: View {
 
             if editing {
                 PrimaryButton("Continue", action: continueTapped)
-                    .opacity(canContinue ? 1 : 0.4)
                     .disabled(!canContinue)
                     .region(.aboveKeyboard)
                 if boardKeyboard { KeyboardPlaceholder().region(.keyboard) }

@@ -7,7 +7,8 @@ private extension AppModel {
 
 // MARK: - B1 · Center, B8 · Largest text
 
-/// The goal is the focal text at 128; "Who will you be today?" under it; breathing rings on 712.
+/// The goal is the focal text at 128; "Who will you be today?" under it; breathing rings on 712. A goal
+/// too long for the region (long words at AX sizes) scrolls inside it instead of running into the mic.
 struct MorningCenterView: View {
     @Environment(AppModel.self) private var model
     private var session: MorningSession { model.morningSession }
@@ -21,7 +22,7 @@ struct MorningCenterView: View {
                     .accessibilityAddTraits(.isHeader)
                 CompassText(MorningSession.Purpose.intention.question, style: .heading, color: .ink2)
             }
-            .region(.focalTop)
+            .scrollingRegion(.focalTop)
 
             if let problem = ritualMicProblem(model, session.micProblem) {
                 TypeInsteadDock(reason: problem) { model.openMorningTyping(.intention) }
@@ -239,8 +240,12 @@ struct MorningTypingView: View {
             ScreenMetricsReader { m in
                 let chipBesideAction = m.aboveKeyboardSpan.top < m.y(Region.focal.top ?? 224) + Self.focalNeed
                 VStack(alignment: .leading, spacing: Space.s) {
+                    // Lines beyond what fits above the action (and the chip, when it sits under the field)
+                    // scroll inside the field.
                     UnderlineField(prompt: purpose.question, text: $text, style: .title, focused: $focused, showsFocus: isFixture,
-                                   label: purpose == .step ? "Today’s step" : purpose.question, onSubmit: save)
+                                   label: purpose == .step ? "Today’s step" : purpose.question,
+                                   reserveBelow: chipBesideAction || !showsChip ? 0 : Space.s + ControlSize.minTarget,
+                                   onSubmit: save)
                     if !chipBesideAction { partChip(truncates: false) }
                 }
                 .region(.focal)
@@ -261,7 +266,7 @@ struct MorningTypingView: View {
         }
         .onAppear {
             if isFixture && session.purpose == nil {
-                text = Fixtures.workStepTitle
+                text = model.launch.variant == .longText ? Fixtures.longStepTitle : Fixtures.workStepTitle
                 partID = model.morningDefaultPartID
             } else {
                 text = session.draft
@@ -274,10 +279,12 @@ struct MorningTypingView: View {
     /// A two-line title field (80), its underline (16 + 1.5), 16, the chip (44), 16 above the action.
     private static let focalNeed: CGFloat = 2 * 40 + Space.s + 1.5 + Space.s + ControlSize.minTarget + Space.s
 
+    private var showsChip: Bool { purpose == .step && model.goal != nil }
+
     /// "Counts toward" for a typed step: the goal's part, tap to change.
     @ViewBuilder
     private func partChip(truncates: Bool) -> some View {
-        if purpose == .step, model.goal != nil {
+        if showsChip {
             let part = model.part(partID)
             Chip(title: part?.title ?? "Choose a part", icon: part.map { CompassIcon($0.symbol) }, iconTint: .ink,
                  trailing: .down, accessibilityLabel: part.map { "Counts toward \($0.title). Change" } ?? "Choose a part",

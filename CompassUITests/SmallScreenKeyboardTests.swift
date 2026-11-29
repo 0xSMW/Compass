@@ -80,4 +80,18 @@ final class SmallScreenKeyboardTests: XCTestCase {
             app.terminate()
         }
     }
+
+    /// The size-dependent typing states (`TypingExtras`, `small`) on the same SE simulator, saved beside the
+    /// three boards as `<ID>-<variant>.png`.
+    @MainActor
+    func testTypingStatesFitOnSmallScreens() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard !(env["SMALL_SCREENS"] ?? "").isEmpty else {
+            throw XCTSkip("Set SMALL_SCREENS (TEST_RUNNER_SMALL_SCREENS) to run on a small simulator")
+        }
+        let output = URL(fileURLWithPath: env["SCREENSHOT_DIR"] ?? NSTemporaryDirectory() + "CompassSmallScreens", isDirectory: true)
+        for shot in TypingExtras.shots where shot.small {
+            TypingExtras.run(shot, in: self, directory: output, fileName: shot.name)
+        }
+    }
 }

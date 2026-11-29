@@ -33,6 +33,8 @@ enum ControlSize {
     static let button: CGFloat = 56
     static let notePill: CGFloat = 64
     static let player: CGFloat = 80
+    /// A primary action that can't be used yet (empty Save, no idea yet). kit.css has no disabled token.
+    static let disabledOpacity: Double = 0.4
 }
 
 /// Icon sizes from kit.css (svg.xs / .s / .i / .m / .l).

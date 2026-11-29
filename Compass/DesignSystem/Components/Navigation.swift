@@ -169,7 +169,10 @@ struct SubjectLine: View {
             if let icon {
                 Icon(icon, size: dts.isAccessibilitySize ? IconSize.m : IconSize.s).padding(.top, 2)
             }
+            // Spec ("2 · Flow regions"): the subject is up to 3 lines, so a long spoken intention or goal
+            // never runs over the question at 224. The full words are on Today and in History.
             CompassText(text, color: .ink2)
+                .lineLimit(3)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if let onRedo {
                 IconButton(.redo, label: redoLabel ?? "Say it again", bare: true, iconSize: IconSize.s, action: onRedo)

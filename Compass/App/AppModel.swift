@@ -64,6 +64,8 @@ final class AppModel {
     let morningSession: MorningSession
     /// Tonight's look-back (D1–D6b).
     let eveningSession: EveningSession
+    /// Today's typed note and step drafts (they outlive a rebuilt Today).
+    let todaySession: TodaySession
     /// What onboarding has collected (A2–A7); seeded from the fixture under `-screen`.
     let onboardingDraft: OnboardingDraft
     /// A1's backup check and R3's reason.
@@ -95,6 +97,7 @@ final class AppModel {
         voice = VoiceCapture()
         morningSession = MorningSession()
         eveningSession = EveningSession()
+        todaySession = TodaySession()
         onboardingDraft = OnboardingDraft(seed: launch.screen)
         restoreRouting = RestoreRouting()
         historySelection = HistorySelection()
@@ -162,6 +165,7 @@ final class AppModel {
         voice = VoiceCapture()
         morningSession = MorningSession()
         eveningSession = EveningSession()
+        todaySession = TodaySession()
         onboardingDraft = OnboardingDraft()
         restoreRouting = RestoreRouting()
         historySelection = HistorySelection()

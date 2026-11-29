@@ -2,18 +2,24 @@ import SwiftUI
 import CompassCore
 
 /// A note, opened from Today's notes row, Today's notes list or a past day (E2): a Compass sheet built
-/// like C6's step options. The words, the recording in the design-system `Player` (a voice note starts
-/// playing as the sheet opens), then Edit note · Delete note, and Close. Editing happens in the same
-/// sheet (Save on 712, Cancel under it), so Today and History share one path. A voice note with no words
-/// yet opens straight into "Add words". Present it as an overlay; it draws its own scrim.
+/// like C6's step options. The words, the recording in the design-system `Player` (paused until its play
+/// button is tapped: a private note never plays aloud just because its row was tapped), then Edit note ·
+/// Delete note, and Close. Editing happens in the same sheet (Save on 712, Cancel under it), so Today and
+/// History share one path; the sheet rides on the keyboard while the field is focused (`CompassSheet`).
+/// "Delete note" asks first, as a level of the same sheet (E4's pattern, `ConfirmSheetContent`): it removes
+/// the recording too, on every device. A voice note with no words yet opens straight into "Add words".
+/// Present it as an overlay; it draws its own scrim.
 struct NoteDetailSheet: View {
     let note: Note
     var startsEditing: Bool = false
+    /// Open on "Delete this note?" (screenshot variant).
+    var startsConfirmingDelete: Bool = false
     let onSave: (String) -> Void
     let onDelete: () -> Void
     let onClose: () -> Void
 
     @State private var editing = false
+    @State private var confirmingDelete = false
     @State private var draft = ""
     @State private var focused = false
     private var playback: VoicePlayback { .shared }
@@ -32,11 +38,24 @@ struct NoteDetailSheet: View {
     }
 
     var body: some View {
-        CompassSheet(height: editing ? 392 : Self.height(for: note), label: "Note", dismissTitle: editing ? "Cancel" : "Close",
-                     contentTop: Space.m, onDismiss: dismiss) {
-            if editing { editor } else { reading }
+        CompassSheet(height: confirmingDelete ? 312 : editing ? 392 : Self.height(for: note),
+                     label: confirmingDelete ? "Delete this note?" : "Note",
+                     dismissTitle: editing || confirmingDelete ? "Cancel" : "Close",
+                     contentTop: confirmingDelete ? Space.l : Space.m, onDismiss: dismiss) {
+            if confirmingDelete {
+                ConfirmSheetContent(title: "Delete this note?", message: deleteMessage)
+            } else if editing {
+                editor
+            } else {
+                reading
+            }
         } actions: {
-            if editing {
+            if confirmingDelete {
+                PrimaryButton("Delete note", role: .destructive) {
+                    playback.stop()
+                    onDelete()
+                }
+            } else if editing {
                 PrimaryButton("Save") {
                     focused = false
                     onSave(draft)
@@ -47,8 +66,8 @@ struct NoteDetailSheet: View {
         .onAppear {
             if startsEditing || (needsWords && audioFile == nil) {
                 startEditing()
-            } else if let audioFile, !playback.isPlaying(audioFile) {
-                playback.toggle(audioFile)
+            } else if startsConfirmingDelete {
+                confirmingDelete = true
             }
         }
         .onDisappear { playback.stop() }
@@ -77,9 +96,9 @@ struct NoteDetailSheet: View {
             ListRow(icon: .pen, title: needsWords ? "Add words" : "Edit note", action: { startEditing() })
             ListRow(icon: .trash, title: "Delete note", action: {
                 playback.stop()
-                onDelete()
+                confirmingDelete = true
             })
-            .accessibilityHint(note.isSpoken ? "Deletes the note and its recording" : "Deletes the note")
+            .accessibilityHint(note.isSpoken ? "Asks before deleting the note and its recording" : "Asks before deleting the note")
         }
         .padding(.top, Space.s)
     }
@@ -92,10 +111,24 @@ struct NoteDetailSheet: View {
             .padding(.top, Space.m)
     }
 
-    /// Close, or Cancel out of editing (back to the note; a note opened to add words closes).
+    private var deleteMessage: String {
+        note.isSpoken
+            ? "The note and its recording go from every device. This can’t be undone."
+            : "The note goes from every device. This can’t be undone."
+    }
+
+    /// Close, or Cancel one level back: out of "Delete this note?" or editing, to the note (a note opened
+    /// to add words closes).
     private func dismiss() {
         focused = false
-        if editing && !startsEditing { editing = false } else { onClose() }
+        if confirmingDelete {
+            confirmingDelete = false
+            if startsConfirmingDelete { onClose() }
+        } else if editing && !startsEditing {
+            editing = false
+        } else {
+            onClose()
+        }
     }
 
     private func startEditing() {

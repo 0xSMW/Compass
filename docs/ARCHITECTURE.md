@@ -26,6 +26,8 @@ Packages/CompassCore/           Pure Swift, Linux-buildable. `swift test` runs h
     Fakes.swift                 FakeAudioRecorder, FakeSpeechTranscriber, FakeCloudAssist (deterministic)
     ScreenID.swift              Flow + ScreenID (all 66 board states), captions, design render names
     Fixtures.swift              Board copy, history, SystemConditions, ScreenFixture, fixture(for:)
+    TypingLayout.swift          Keyboard-state arithmetic (field line budget, sheet lift, Today's field
+                                lines) and TextEntryRules (only a lone Return submits; pasted lines join)
   Tests/CompassCoreTests/       DayEngine, Store, History, Fixture tests
 Compass/
   App/                          CompassApp + RootView, AppModel, LaunchOptions      (shared)
@@ -411,8 +413,11 @@ synchronous.
   clock) and shows that screen; `-ax5` forces Dynamic Type AX5 (automatic for A8, B8, C11, C11b, D7, D8,
   E6); `-uitest` forces reduced motion; `-variant restore-choice|reminders-off|update-required|icloud-off|
   exporting|export-failed` (with `-screen A1`/`H1`/`A1`/`A7`/`H1`/`H1`), `long-reflection` (D5, E2),
-  `nothing-said` (D3) or `look-back` (C3) draws a state no board shows, for
-  the screenshot extras. Without `-screen`, the app loads the JSON store
+  `nothing-said` (D3) or `look-back` (C3) draws a state no board shows, for the screenshot extras. The
+  typing variants (`edit-note`, `add-words`, `delete-note` on C3; `add-part`, `edit-part`, `remove-part` on
+  G1; `long-text` on B3/B5/B8/C10; `change-step` on C10; `note-under-notice` on I2) draw keyboard and
+  long-text states; the keyboard ones draw a keyboard where the system's would be and tell `KeyboardFrame`
+  it is up (`SimulatedKeyboard`). Without `-screen`, the app loads the JSON store
   and opens on `ScreenID.entry(for: model.phase, today:)`.
 - The harness is **Debug only**: `LaunchOptions.parse()` returns the defaults in Release, and
   `LaunchHarness` (fixture and fake wiring), `MovableClock` and `TapThroughClockControl`
@@ -438,7 +443,8 @@ synchronous.
   so the question shows again on return; a tapped reminder or the notice opens it at once.
 - Session state is owned by `AppModel`, one per model (so tests never share it): `model.voice`
   (`VoiceCapture`), `model.morningSession`, `model.eveningSession`, `model.onboardingDraft`,
-  `model.restoreRouting`, `model.historySelection`, `model.system` (`SystemServices`). Only stateless or
+  `model.restoreRouting`, `model.historySelection`, `model.todaySession` (Today's typed note and "Change
+  step" drafts, kept apart and kept across a rebuilt Today), `model.system` (`SystemServices`). Only stateless or
   process-wide services stay `static let shared` (`VoiceStorage`, `VoicePlayback`, `AudioTombstoneLog`,
   `KeyboardFrame`), each with a comment saying why.
 - A sync merge that changes today's phase (`DayEngine.sameStage`) and a tapped reminder judge the screen
@@ -454,7 +460,11 @@ synchronous.
   (`ReflectionRules.settle`). Before anything is said, D3/D4 offer "Back" to the question (Done's
   completion of the step is undone).
 - Notes: a voice note takes its recording's id (`<note id>.m4a`, `NoteRules`); Today's notes row, the
-  notes list and E2 open `NoteDetailSheet` (plays, Edit note, Delete note).
+  notes list and E2 open `NoteDetailSheet` (the player opens paused; Edit note; Delete note asks first, as
+  a level of the same sheet, since it removes the recording on every device). G1's "Remove part" asks the
+  same way. "Delete step" acts at once, as on C6's board. Today's notes row shows a notice (microphone,
+  failed save, time zone, reminders) with today's latest note under it, 16 apart, so a saved note is never
+  hidden by a notice.
 
 ## Design system (SwiftUI port of kit.css)
 
@@ -480,7 +490,12 @@ natural line, so title/display grew 1–2pt a line, and it pushes a word down to
 environment like `Text`: Dynamic Type, `.lineLimit`, `.multilineTextAlignment`, `.truncationMode(.head)`
 (keeps the newest words), `.minimumScaleFactor`; colour is a parameter. Typed text uses
 `CompassTextEditor` (UITextView, same line boxes, ink3 placeholder, `lines:` range, Return submits) through
-`UnderlineField` and `BoxedField`. `.compassFont` remains only for the widget extension (no UIKit there; the
+`UnderlineField` and `BoxedField`. Only a lone Return submits; pasted or dictated text keeps its words with
+line breaks turned into spaces (`TextEntryRules`). While the keyboard is up, `UnderlineField` shows only the
+lines that fit between its top and the lifted action on the current screen (`TypingLayout.visibleLines`,
+8pt least gap, `reserveBelow` for B5's chip) and scrolls inside beyond that, caret in view; a field capped
+to one line still wraps. Today's note and "Change step" field (`TodayNoteField`) is one line as drawn and
+grows upward from its 56pt slot to four lines, then scrolls. `.compassFont` remains only for the widget extension (no UIKit there; the
 app's I6 board passes `CompassText` into `TodayWidgetContent`).
 
 **Layout.** `FlowScreen { … }` + `.region(.nav | .subject | .focal | .focalTop | .middle(top:) | .wave | .dock |
@@ -489,14 +504,19 @@ app's I6 board passes `CompassText` into `TodayWidgetContent`).
 keyboard via `KeyboardFrame`, or the estimated one: 508 on 844, 260pt tall on iPhone SE); draw screenshot
 keyboards with `KeyboardPlaceholder().region(.keyboard)`. `.scrollingRegion(_:)` places text that can
 outgrow its region at large sizes: it sits on the region's lines, and scrolls inside it (starting at the top)
-instead of running into the dock (A1, A2, A5–A7, R1–R3, F2, F3, G2). `TodayScaffold(onHistory:onSettings:
+instead of running into the dock (A1, A2, A5–A7, R1–R3, F2, F3, G2, B1's goal). `SubjectLine` stops at the
+spec's three lines (tail truncation). `TodayScaffold(onHistory:onSettings:
 trailing:header:notes:card:dock:overlay:)`; `trailing` swaps Settings for a visible escape (C10 "Cancel").
 
 **Sheets.** `CompassSheet(height:label:dismissTitle:contentTop:onDismiss:content:actions:)` /
 `.compassSheet(isPresented:…) { content } actions: { … }`. `height` is the board's height at Large; the sheet
 grows to fit its content up to the safe top and the content scrolls beyond that. Actions sit bottom-anchored
 (last one on 684–740, the 712 line) and the escape link (`dismissTitle`, "Cancel"/"Close") is always drawn on
-744–792: no hidden gestures (the scrim tap and VoiceOver escape also dismiss). Levels inside a sheet (C6 →
+744–792: no hidden gestures (the scrim tap and VoiceOver escape also dismiss). While the keyboard is up (a
+field in the sheet is focused; the sheet is modal) the sheet rides on it: it rises by the keyboard's height
+less its 52pt bottom margin (`TypingLayout.sheetLift`, from `KeyboardFrame`), so Cancel sits on the keys
+and Save, the field and the heading stay above them; its height cap drops by the same amount and the
+content scrolls if it no longer fits (E4 on iPhone SE). Levels inside a sheet (C6 →
 Counts toward, E4 → part / delete) swap its content; Cancel goes one level back. Built on it:
 `.confirmSheet(isPresented:title:message:confirm:role:onConfirm:)` (replaces `confirmationDialog`),
 `.partPickerSheet(isPresented:parts:selected:onPick:)` and `PartPickerRows` (replace `Menu`), and
@@ -510,7 +530,7 @@ Counts toward, E4 → part / delete) swap its content; Cancel goes one level bac
 | `VoiceDock(micMode:micLabel:keyboardLabel:onKeyboard:onMic:side:)`, `DockSkip` | `.dock` `.side` | the one voice dock; keyboard glyph 28 at AX |
 | `TodayDock(recording:typingFirst:levels:onKeyboard:onNote:)`, `NotePill` | `.tdock` `.pill` | `typingFirst` swaps the jobs (Start with: Typing) |
 | `Player(duration:isPlaying:levels:showsRedo:onPlay:onRedo:)` | `.player` | 80 tall on 712; redo 20 (28 at AX); duration micro |
-| `PrimaryButton`, `SecondaryButton` | `.btn` `.btn2` | icon 20 (28 at AX); `role: .destructive` |
+| `PrimaryButton`, `SecondaryButton` | `.btn` `.btn2` | icon 20 (28 at AX); `role: .destructive`; `.disabled` dims the primary to 0.4 (`ControlSize.disabledOpacity`) |
 | `LinkButton(_:tone: .quiet/.ink/.destructive, style:padding:minHeight:)` | `.lnk` | never under 44 × 44 |
 | `ButtonDock(primary:primaryIcon:role:link:onPrimary:onLink:)` | `.dockb` + `.dockl` | places itself |
 | `CircleButton(_:label:style: .outline/.ink/.fill, size:iconSize:)` | `.c56` | |
@@ -547,9 +567,12 @@ note → 21:05 → D1 → D5 and fails on any broken hop:
    H1's Reminders row, Update Compass, A7 without iCloud, H1 exporting / export failed, at Large and AX5)
    and checks their controls are on screen. The tap-through test runs in the same job, and the privacy
    step checks the app's and the widget's manifests.
+   `testZ_TypingExtras` shoots the typing variants (`CompassUITests/TypingExtras.swift`) to
+   `renders/ios/extra/<ID>-<variant>.png` and checks the field, Save and Cancel sit above the keys.
 3. `small` (macos-26, in parallel with `app`): an iPhone SE simulator (375×667 pt) runs the keyboard pass
-   (`renders/ios-se/A4k|B5|C10.png`) and all 66 screens (`renders/ios-se/all/`, no extras), published by
-   the `screenshots` job with the rest.
+   (`renders/ios-se/A4k|B5|C10.png`, plus the size-dependent typing variants as
+   `renders/ios-se/<ID>-<variant>.png`, `testTypingStatesFitOnSmallScreens`) and all 66 screens
+   (`renders/ios-se/all/`, no extras), published by the `screenshots` job with the rest.
 4. `release` (macos-26): Release build without the test harness (above).
 
 Last green run: https://github.com/0xSMW/Compass/actions/runs/43740739724 (66/66 screenshots).

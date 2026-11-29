@@ -43,6 +43,7 @@ struct RootView: View {
                 .accessibilityIdentifier("screen-\(model.current.rawValue)")
             #if DEBUG
             if model.launch.tapThrough { TapThroughClockControl() } // DebugHarness.swift
+            if model.launch.variant?.simulatesKeyboard == true { SimulatedKeyboard() } // DebugHarness.swift
             #endif
         }
         .animation(Motion.animation(Motion.turnTaking, reduced: reduced), value: model.current)

@@ -24,7 +24,7 @@ struct TodayView: View {
         case movePart
         /// All of today's notes.
         case notes
-        /// One note: its words, its recording (plays as it opens), Edit note, Delete note.
+        /// One note: its words, its recording (opens paused), Edit note, Delete note (asks first).
         /// `editing`: a voice note just saved with no words opens on "Add words".
         case note(UUID, editing: Bool)
     }
@@ -37,11 +37,14 @@ struct TodayView: View {
     @State private var levels: [Float] = []
     /// Microphone off / storage full after tapping Note: shown in the notes row until fixed.
     @State private var showsRecordingBlock = false
-    @State private var draft = ""
     @State private var configured = false
+    /// Screenshot variant: the note opens on "Delete this note?".
+    @State private var noteStartsConfirmingDelete = false
     @State private var fieldFocused = false
 
     private var isFixture: Bool { model.fixture != nil }
+    /// The typed drafts live in the model (`TodaySession`), so a rebuilt Today keeps them.
+    private var session: TodaySession { model.todaySession }
 
     private var isTyping: Bool {
         if case .typing = mode { return true }
@@ -113,8 +116,26 @@ struct TodayView: View {
             levels = Array(FakeAudioRecorder.designLevels.prefix(30))
         case .c6: mode = .options
         case .c10:
-            mode = .typing(.note)
-            draft = Fixtures.noteText
+            if model.launch.variant == .changeStep {
+                mode = .typing(.step)
+                session.stepDraft = Fixtures.longStepTitle
+            } else {
+                mode = .typing(.note)
+                session.noteDraft = model.launch.variant == .longText
+                    ? "Sam is free Friday after 7, but only if the deck is done by Thursday lunch, so book the table for eight and tell Priya."
+                    : Fixtures.noteText
+            }
+        default: break
+        }
+        // Note sheets (screenshot variants): today's first note, editing, adding words or asking to delete.
+        switch model.launch.variant {
+        case .editNote, .addWords:
+            if let note = model.today?.notes.first { mode = .note(note.id, editing: true) }
+        case .deleteNote:
+            if let note = model.today?.notes.first {
+                noteStartsConfirmingDelete = true
+                mode = .note(note.id, editing: false)
+            }
         default: break
         }
     }
@@ -136,14 +157,37 @@ struct TodayView: View {
 
     // MARK: Notes row (notes, live words and notices share it)
 
+    /// Live words take the row alone. A notice (microphone off, a failed save, a new time zone, reminders
+    /// off) sits on top, and today's latest note stays under it, so a note saved while a notice is up is
+    /// still shown and can be opened.
     @ViewBuilder
     private func notesRow(_ today: Day?) -> some View {
+        let latest = today?.notes.last
         if mode == .recording {
             LiveTranscript(settled: liveWords.settled, pending: liveWords.pending)
                 .lineLimit(3)
                 .truncationMode(.head)
                 .accessibilityAddTraits(.updatesFrequently)
-        } else if showsRecordingBlock, let block = RecordingBlock(model.conditions) {
+        } else if hasNotice, let latest, let notes = today?.notes {
+            VStack(alignment: .leading, spacing: Space.s) {
+                notice
+                noteRow(latest, count: notes.count)
+            }
+        } else if hasNotice {
+            notice
+        } else if let latest, let notes = today?.notes {
+            noteRow(latest, count: notes.count)
+        }
+    }
+
+    private var hasNotice: Bool {
+        (showsRecordingBlock && RecordingBlock(model.conditions) != nil) || model.saveFailed
+            || model.timeZoneChange != nil || model.showsNotificationsNotice
+    }
+
+    @ViewBuilder
+    private var notice: some View {
+        if showsRecordingBlock, let block = RecordingBlock(model.conditions) {
             SystemRecordingNotice(block: block, showsAction: true) {
                 switch block {
                 case .microphoneOff: model.turnOnMicrophone()
@@ -160,11 +204,13 @@ struct TodayView: View {
             SystemNotificationsNotice(rhythm: model.settings.rhythm,
                                       onTurnOn: { model.turnOnNotifications() },
                                       onDismiss: { model.dismissNotificationsNotice() })
-        } else if let notes = today?.notes, let latest = notes.last {
-            // One note opens that note (it plays if it's a recording); several open the list.
-            NoteRow(note: latest, count: notes.count) {
-                mode = notes.count > 1 ? .notes : .note(latest.id, editing: false)
-            }
+        }
+    }
+
+    /// One note opens that note (a recording opens paused); several open the list.
+    private func noteRow(_ latest: Note, count: Int) -> some View {
+        NoteRow(note: latest, count: count) {
+            mode = count > 1 ? .notes : .note(latest.id, editing: false)
         }
     }
 
@@ -191,7 +237,8 @@ struct TodayView: View {
                 title: "",
                 state: .empty(title: model.goal?.status == .achieved ? "You arrived." : "No goal right now",
                               label: "Set the next goal"),
-                onPlan: { model.startNewGoal() }
+                onPlan: { model.startNewGoal() },
+                planLabel: "Set the next goal"
             )
         } else {
             StepCard(
@@ -250,10 +297,13 @@ struct TodayView: View {
         if mode == .recording {
             Task {
                 let spoken = await finishRecording(save: false)
-                startTyping(.note, text: spoken)
+                // The words said so far join whatever note was already being typed.
+                let typed = session.noteDraft.trimmingCharacters(in: .whitespaces)
+                if !spoken.isEmpty { session.noteDraft = typed.isEmpty ? spoken : typed + " " + spoken }
+                startTyping(.note)
             }
         } else {
-            startTyping(.note, text: draft)
+            startTyping(.note)
         }
     }
 
@@ -321,14 +371,15 @@ struct TodayView: View {
 
     // MARK: Typing (C10, and Change step)
 
-    private func startTyping(_ target: TypingTarget, text: String) {
+    /// Open the field for `target` on its own draft (`TodaySession`).
+    private func startTyping(_ target: TypingTarget) {
         showsRecordingBlock = false
-        draft = text
         mode = .typing(target)
         DispatchQueue.main.async { fieldFocused = true }
     }
 
-    /// C10 Cancel: leave typing, keep the draft for next time.
+    /// C10 Cancel: leave typing, keep the note's draft for next time (a step change is simply dropped:
+    /// it reopens on the step's title).
     private func cancelTyping() {
         fieldFocused = false
         mode = .resting
@@ -336,12 +387,15 @@ struct TodayView: View {
 
     private func saveTyping() {
         guard case .typing(let target) = mode else { return }
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         switch target {
-        case .note: if !text.isEmpty { model.addNote(text) }
-        case .step: model.todayRenameStep(text)
+        case .note:
+            let text = session.noteDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.isEmpty { model.addNote(text) }
+            session.noteDraft = ""
+        case .step:
+            model.todayRenameStep(session.stepDraft)
+            session.stepDraft = ""
         }
-        draft = ""
         mode = .resting
         fieldFocused = false
     }
@@ -353,7 +407,7 @@ struct TodayView: View {
 
     private var noteField: some View {
         let step = typingTarget == .step
-        return TodayNoteField(text: $draft,
+        return TodayNoteField(text: step ? Bindable(session).stepDraft : Bindable(session).noteDraft,
                               prompt: step ? "Today’s step" : "Note",
                               label: step ? "Step" : "Note",
                               saveLabel: step ? "Save step" : "Save note",
@@ -384,7 +438,10 @@ struct TodayView: View {
                              onDismiss: { mode = .resting }) {
                     TodayStepOptions(
                         part: model.part(step.partID),
-                        onChange: { startTyping(.step, text: step.title) },
+                        onChange: {
+                            session.stepDraft = step.title
+                            startTyping(.step)
+                        },
                         onMove: { mode = .movePart },
                         onDelete: {
                             mode = .resting
@@ -415,6 +472,7 @@ struct TodayView: View {
                 NoteDetailSheet(
                     note: note,
                     startsEditing: editing,
+                    startsConfirmingDelete: noteStartsConfirmingDelete,
                     onSave: { text in
                         model.editNote(noteID, on: model.todayKey, text: text)
                         Feedback.announce("Note saved")

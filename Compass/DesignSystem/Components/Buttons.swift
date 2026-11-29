@@ -11,6 +11,8 @@ struct PressableStyle: ButtonStyle {
 
 /// kit.css `.btn` — primary, ink fill, 56 tall, pill. `.btn.danger` with `role: .destructive`.
 /// Lives on the 712 line (`.region(.buttonDock)`). Fills the available width. Icon `svg.s` 20 (28 at AX).
+/// `.disabled(true)` dims it to `ControlSize.disabledOpacity` (kit.css has no disabled token; 0.4 is the
+/// dim the lifted actions always used), so an unavailable Save never looks tappable.
 struct PrimaryButton: View {
     let title: String
     var icon: CompassIcon? = nil
@@ -19,6 +21,7 @@ struct PrimaryButton: View {
     let action: () -> Void
 
     @Environment(\.dynamicTypeSize) private var dts
+    @Environment(\.isEnabled) private var isEnabled
 
     init(_ title: String, icon: CompassIcon? = nil, role: ButtonRole? = nil, height: CGFloat = ControlSize.button, action: @escaping () -> Void) {
         self.title = title
@@ -40,6 +43,7 @@ struct PrimaryButton: View {
             .background(role == .destructive ? Color.destructive : Color.ink, in: Capsule())
         }
         .buttonStyle(PressableStyle())
+        .opacity(isEnabled ? 1 : ControlSize.disabledOpacity)
         .accessibilityLabel(title)
     }
 }

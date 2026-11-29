@@ -452,10 +452,15 @@ public enum Fixtures {
 
         // I · System
         case .i1: morning(); cond.microphone = .denied
-        case .i2: cond.notifications = .denied; var s = snap.settings; s.notificationsEnabled = false; snap.settings = s
+        // I2, I3: the notice holds the notes row (no note saved yet today, as on the boards; a note would
+        // show under the notice).
+        case .i2:
+            cond.notifications = .denied; var s = snap.settings; s.notificationsEnabled = false; snap.settings = s
+            snap.updateDay(todayKey) { $0.notes = [] }
         case .i3:
             cond.previousTimeZoneID = "Asia/Bangkok"
             var s = snap.settings; s.timeZoneID = "Asia/Tokyo"; snap.settings = s
+            snap.updateDay(todayKey) { $0.notes = [] }
         case .i4: evening(today()); cond.storageFull = true
         case .i5: now = date(todayKey, 7); snap = snapshot(today: nil)
         case .i6: break

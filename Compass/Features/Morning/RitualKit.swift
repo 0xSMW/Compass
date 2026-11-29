@@ -110,7 +110,6 @@ struct AboveKeyboardAction<Leading: View>: View {
                 PrimaryButton(title, action: action)
                     .frame(minWidth: Leading.self == EmptyView.self ? nil : 128)
                     .disabled(!enabled)
-                    .opacity(enabled ? 1 : 0.4)
             }
             .region(.aboveKeyboard)
             if drawsKeyboard {

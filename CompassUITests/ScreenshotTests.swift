@@ -126,4 +126,14 @@ final class ScreenshotTests: XCTestCase {
             }
         }
     }
+
+    /// Keyboard and long-text states (`TypingExtras`): sheets riding on the keyboard, fields capped above
+    /// the lifted action, Today's growing note field, three-line subjects, the notes row under a notice and
+    /// the delete confirmations. Saved to `extra/<ID>-<variant>.png`.
+    @MainActor func testZ_TypingExtras() throws {
+        guard filter == nil else { throw XCTSkip("Extras run only without a SCREENS filter") }
+        for shot in TypingExtras.shots {
+            TypingExtras.run(shot, in: self, directory: outputDirectory, fileName: "extra/\(shot.name)")
+        }
+    }
 }

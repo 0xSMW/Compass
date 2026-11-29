@@ -248,6 +248,11 @@ struct CompassSwitch: View {
 
 /// kit.css `.field` — underline field: no box, 1.5pt #3A3A3E underline (ink when focused), 16pt below text.
 /// Typed text goes where spoken words would appear, in the same type style and line boxes.
+///
+/// While the keyboard is up (focused, or `showsFocus` in screenshots) the field shows only as many lines
+/// as fit above the lifted action (`.aboveKeyboard`, `TypingLayout.visibleLines`) on this screen, with
+/// `reserveBelow` kept free under the underline (B5's part chip); beyond that it scrolls inside, so typed
+/// words never run under the action or the keys.
 struct UnderlineField: View {
     let prompt: String
     @Binding var text: String
@@ -259,17 +264,38 @@ struct UnderlineField: View {
     var showsFocus: Bool = false
     var label: String? = nil
     var returnKey: UIReturnKeyType = .done
+    /// Room to keep free under the underline, above the lifted action (B5's chip: 16 + 44).
+    var reserveBelow: CGFloat = 0
     var onSubmit: (() -> Void)? = nil
 
     @State private var internalFocus = false
+    /// The field's top in the screen's coordinates (`FlowScreen.coordinateSpace`).
+    @State private var top: CGFloat?
+    @Environment(\.screenMetrics) private var metrics
+    @Environment(\.dynamicTypeSize) private var dts
 
     var body: some View {
         let isFocused = showsFocus || (focused?.wrappedValue ?? internalFocus)
         VStack(alignment: .leading, spacing: Space.s) {
-            CompassTextEditor(text: $text, prompt: prompt, style: style, lines: lines, focused: focused ?? $internalFocus,
+            CompassTextEditor(text: $text, prompt: prompt, style: style, lines: lines, cap: isFocused ? cap : nil,
+                              focused: focused ?? $internalFocus,
                               label: label ?? prompt, returnKey: returnKey, onSubmit: onSubmit)
             Rectangle().fill(isFocused ? Color.ink : Color.line2).frame(height: 1.5)
         }
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.frame(in: NamedCoordinateSpace.named(flowScreenCoordinateSpace)).minY
+        } action: { newTop in
+            top = newTop
+        }
+    }
+
+    /// Lines that fit between the field's top and the lifted action on this screen.
+    private var cap: Int? {
+        guard let top, lines.upperBound > 1 else { return nil }
+        return TypingLayout.visibleLines(
+            lines, fieldTop: Double(top), lineHeight: Double(style.lineHeight(for: dts)),
+            below: Double(Space.s + 1.5 + reserveBelow), actionTop: Double(metrics.aboveKeyboardSpan.top)
+        ).upperBound
     }
 }
 

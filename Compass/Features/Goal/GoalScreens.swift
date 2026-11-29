@@ -29,6 +29,8 @@ struct YourGoalView: View {
     @State private var partTitle = ""
     @State private var confirmAchieved = false
     @State private var goalFocused = false
+    /// The part sheet's second level: "Remove this part?" (Cancel goes back to the part).
+    @State private var confirmingRemove = false
 
     struct PartSheet: Identifiable {
         var id: UUID
@@ -122,13 +124,25 @@ struct YourGoalView: View {
             )
             .region(.nav)
         }
-        .compassSheet(isPresented: Binding(get: { partSheet != nil }, set: { if !$0 { partSheet = nil } }), height: 392,
-                      label: partSheet?.isNew == true ? "Add a part" : "Edit part") {
-            if let sheet = partSheet {
-                PartEditor(sheet: sheet, title: $partTitle, onRemove: removeAction(for: sheet), onSubmit: savePart)
+        // Rides on the keyboard while the name is typed (`CompassSheet`): the field, Save and Cancel stay
+        // in sight on every phone.
+        .compassSheet(isPresented: Binding(get: { partSheet != nil }, set: { if !$0 { closePart() } }),
+                      height: confirmingRemove ? 312 : 392,
+                      label: confirmingRemove ? "Remove this part?" : partSheet?.isNew == true ? "Add a part" : "Edit part",
+                      onDismiss: dismissPart) {
+            if confirmingRemove {
+                ConfirmSheetContent(title: "Remove this part?",
+                                    message: "Its past steps stay in your history. New steps can’t count toward it.")
+            } else if let sheet = partSheet {
+                PartEditor(sheet: sheet, title: $partTitle, focusesOnAppear: sheet.isNew || model.launch.variant == .editPart,
+                           onRemove: removeAction(for: sheet), onSubmit: savePart)
             }
         } actions: {
-            PrimaryButton("Save", action: savePart)
+            if confirmingRemove {
+                PrimaryButton("Remove part", role: .destructive, action: removePart)
+            } else {
+                PrimaryButton("Save", action: savePart)
+            }
         }
         .confirmSheet(isPresented: $confirmAchieved, title: "Mark your goal as achieved?",
                       message: "Your line and memos stay. You can set the next goal after.", confirm: "Mark as achieved") {
@@ -138,11 +152,43 @@ struct YourGoalView: View {
         // The goal's words or a part's name being typed hold off a tapped reminder (AppModel+Clock.swift).
         .onChange(of: editingGoal || partSheet != nil) { _, typing in model.holdTypedText(typing, for: "goal") }
         .onDisappear { model.holdTypedText(false, for: "goal") }
+        .onAppear(perform: openVariant)
     }
 
     private func openPart(_ sheet: PartSheet) {
         partTitle = sheet.title
+        confirmingRemove = false
         partSheet = sheet
+    }
+
+    private func closePart() {
+        confirmingRemove = false
+        partSheet = nil
+    }
+
+    /// Cancel: out of "Remove this part?" back to the part, else close.
+    private func dismissPart() {
+        if confirmingRemove { confirmingRemove = false } else { closePart() }
+    }
+
+    private func removePart() {
+        guard let sheet = partSheet, !sheet.isNew else { return }
+        model.archiveGoalPart(sheet.id)
+        closePart()
+    }
+
+    /// Screenshot variants: the part sheet open on G1.
+    private func openVariant() {
+        guard model.fixture != nil, let goal = model.goal else { return }
+        switch model.launch.variant {
+        case .addPart: openPart(PartSheet(id: UUID(), isNew: true, title: ""))
+        case .editPart, .removePart:
+            if let part = goal.activeParts.first {
+                openPart(PartSheet(id: part.id, isNew: false, title: part.title))
+                confirmingRemove = model.launch.variant == .removePart
+            }
+        default: break
+        }
     }
 
     /// Save on 712: rename, or add; an empty name just closes.
@@ -152,15 +198,13 @@ struct YourGoalView: View {
         if !title.isEmpty {
             if sheet.isNew { model.addGoalPart(title: title) } else { model.renameGoalPart(sheet.id, to: title) }
         }
-        partSheet = nil
+        closePart()
     }
 
+    /// "Remove part" asks first (a level of the same sheet, E4's pattern).
     private func removeAction(for sheet: PartSheet) -> (() -> Void)? {
         guard !sheet.isNew else { return nil }
-        return {
-            model.archiveGoalPart(sheet.id)
-            partSheet = nil
-        }
+        return { confirmingRemove = true }
     }
 
     private var trailingItem: NavItem? {
@@ -194,6 +238,8 @@ struct YourGoalView: View {
 private struct PartEditor: View {
     let sheet: YourGoalView.PartSheet
     @Binding var title: String
+    /// Bring the keyboard up as it opens (a new part).
+    var focusesOnAppear: Bool
     let onRemove: (() -> Void)?
     let onSubmit: () -> Void
     @State private var focused = false
@@ -204,11 +250,14 @@ private struct PartEditor: View {
             UnderlineField(prompt: "Stay strong", text: $title, style: .body, lines: 1...1, focused: $focused,
                            label: "Part name", onSubmit: onSubmit)
             if let onRemove {
-                LinkButton("Remove part", tone: .destructive, padding: 0, action: onRemove)
-                    .accessibilityHint("Its past steps stay visible")
+                LinkButton("Remove part", tone: .destructive, padding: 0) {
+                    focused = false
+                    onRemove()
+                }
+                .accessibilityHint("Asks first. Its past steps stay visible")
             }
         }
-        .onAppear { focused = sheet.isNew }
+        .onAppear { focused = focusesOnAppear }
     }
 }
 

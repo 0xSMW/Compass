@@ -2,7 +2,10 @@ import SwiftUI
 import CompassCore
 
 /// C10 · the note field that rides on the keyboard: 56 tall pill, 1.5pt ink border, surface fill,
-/// with the save circle (ink, check) beside it.
+/// with the save circle (ink, check) beside it. One line as drawn; longer words wrap and the field grows
+/// upward, away from the keys, to `TypingLayout.todayFieldLines` (4) and then scrolls inside, so a typed
+/// note is never cut off with "…" and "Change step" opens a long title whole. The save circle stays on
+/// the bottom line, beside the caret's usual place.
 struct TodayNoteField: View {
     @Binding var text: String
     var prompt: String = "Note"
@@ -11,18 +14,23 @@ struct TodayNoteField: View {
     var focus: Binding<Bool>
     let onSave: () -> Void
 
+    /// A capsule at one line (radius 28 on 56); the same corners once it grows.
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 28, style: .circular) }
+
     var body: some View {
-        HStack(spacing: Space.s) {
-            CompassTextEditor(text: $text, prompt: prompt, style: .body, lines: 1...1, focused: focus, label: label,
-                              onSubmit: onSave)
+        // A 56-tall row in layout (the board's slot above the keys); taller text grows up out of it.
+        HStack(alignment: .bottom, spacing: Space.s) {
+            CompassTextEditor(text: $text, prompt: prompt, style: .body, lines: TypingLayout.todayFieldLines,
+                              focused: focus, label: label, onSubmit: onSave)
                 .padding(.horizontal, 20)
-                .frame(maxWidth: .infinity, minHeight: 56, maxHeight: 56)
-                .background(Color.surface, in: Capsule())
-                .overlay(Capsule().strokeBorder(Color.ink, lineWidth: 1.5))
-                .contentShape(Capsule())
+                .padding(.vertical, 16)
+                .frame(maxWidth: .infinity, minHeight: 56)
+                .background(Color.surface, in: shape)
+                .overlay(shape.strokeBorder(Color.ink, lineWidth: 1.5))
+                .contentShape(shape)
             CircleButton(.ok, label: saveLabel, style: .fill, action: onSave)
         }
-        .frame(height: 56)
+        .frame(height: 56, alignment: .bottom)
         .dynamicTypeSize(...DynamicTypeSize.accessibility2)
     }
 }

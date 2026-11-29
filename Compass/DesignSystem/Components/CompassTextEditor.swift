@@ -1,13 +1,17 @@
 import SwiftUI
 import UIKit
+import CompassCore
 
 /// Typed text on the same line boxes as `CompassText`: typed words land where spoken words would appear,
 /// in the same type style (kit.css `.field`). A UITextView with a fixed paragraph line height, so a
 /// three-line title field is 120pt tall like the boards, not 126. The placeholder is drawn in tertiary
 /// ink (5.7:1; the spec's minimum for text).
 ///
-/// `lines` sets the visible lines (`1...1` = one line; Return submits). Beyond the upper bound the field
-/// scrolls inside. Return never inserts a newline: it calls `onSubmit`, or ends editing.
+/// `lines` sets the visible lines (`1...1` = one line that never wraps). Beyond the upper bound the field
+/// scrolls inside, caret in view. `cap` lowers the upper bound for the room on screen (a field above the
+/// lifted action, `TypingLayout.visibleLines`) without making a wrapping field a one-line one.
+/// Return never inserts a newline: a lone Return calls `onSubmit`, or ends editing. Pasted or dictated
+/// text keeps its words with every line break turned into a space (`TextEntryRules`).
 ///
 /// `focused` is a plain `Binding<Bool>` (a `@State` in the screen), not a `FocusState`: SwiftUI can't
 /// focus a UITextView, so an unattached `FocusState` read back as false right after a tap and dropped the
@@ -18,6 +22,8 @@ struct CompassTextEditor: View {
     var prompt: String
     var style: CompassType = .body
     var lines: ClosedRange<Int> = 1...6
+    /// Most lines the room on screen allows (nil: `lines.upperBound`).
+    var cap: Int? = nil
     var focused: Binding<Bool>?
     var label: String
     var returnKey: UIReturnKeyType = .done
@@ -31,7 +37,7 @@ struct CompassTextEditor: View {
                     .accessibilityHidden(true)
                     .allowsHitTesting(false)
             }
-            EditorView(text: $text, style: style, lines: lines, focus: focused, label: label,
+            EditorView(text: $text, style: style, lines: lines, cap: cap, focus: focused, label: label,
                        returnKey: returnKey, onSubmit: onSubmit)
         }
     }
@@ -41,6 +47,7 @@ private struct EditorView: UIViewRepresentable {
     @Binding var text: String
     let style: CompassType
     let lines: ClosedRange<Int>
+    let cap: Int?
     let focus: Binding<Bool>?
     let label: String
     let returnKey: UIReturnKeyType
@@ -67,8 +74,18 @@ private struct EditorView: UIViewRepresentable {
         }
 
         func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText string: String) -> Bool {
-            guard string.contains("\n") else { return true }
-            if let onSubmit = parent.onSubmit { onSubmit() } else { textView.resignFirstResponder() }
+            if TextEntryRules.isReturn(string) {
+                if let onSubmit = parent.onSubmit { onSubmit() } else { textView.resignFirstResponder() }
+                return false
+            }
+            let flat = TextEntryRules.flattened(string)
+            guard flat != string else { return true }
+            // Pasted lines: insert the words on one line instead.
+            guard let start = textView.position(from: textView.beginningOfDocument, offset: range.location),
+                  let end = textView.position(from: start, offset: range.length),
+                  let span = textView.textRange(from: start, to: end) else { return false }
+            textView.replace(span, withText: flat)
+            parent.text = textView.text
             return false
         }
     }
@@ -125,10 +142,15 @@ private struct EditorView: UIViewRepresentable {
         let lineHeight = style.lineHeight(for: context.environment.dynamicTypeSize)
         let measured = view.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
         let count = text.isEmpty ? 1 : max(1, Int((measured / lineHeight).rounded()))
-        let shown = min(max(count, lines.lowerBound), lines.upperBound)
-        let scrolls = count > lines.upperBound && lines.upperBound > 1
+        let upper = max(1, min(lines.upperBound, cap ?? lines.upperBound))
+        let shown = min(max(count, min(lines.lowerBound, upper)), upper)
+        let scrolls = count > upper && lines.upperBound > 1
         if view.isScrollEnabled != scrolls {
-            DispatchQueue.main.async { view.isScrollEnabled = scrolls }
+            DispatchQueue.main.async {
+                view.isScrollEnabled = scrolls
+                // Turning scrolling on leaves the offset at the top: bring the caret back into view.
+                if scrolls { view.scrollRangeToVisible(view.selectedRange) }
+            }
         }
         return CGSize(width: width, height: CGFloat(shown) * lineHeight)
     }

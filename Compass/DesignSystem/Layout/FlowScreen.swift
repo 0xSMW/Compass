@@ -1,5 +1,9 @@
 import SwiftUI
 
+/// The screen's own coordinates inside a `FlowScreen` (the frame `ScreenMetrics` and `.region` work in),
+/// for views that measure where they sit (`UnderlineField`'s line budget).
+let flowScreenCoordinateSpace = "FlowScreen"
+
 /// The shared frame for Morning, Evening, Onboarding, History day, Return, Goal, Settings and System
 /// screens. Full-screen ground; children place themselves on the spec's fixed lines with `.region(_:)`.
 ///
@@ -33,6 +37,7 @@ struct FlowScreen<Content: View>: View {
                     content
                 }
                 .frame(width: inner.size.width, height: inner.size.height, alignment: .top)
+                .coordinateSpace(NamedCoordinateSpace.named(flowScreenCoordinateSpace))
                 .environment(\.screenMetrics, metrics)
             }
             .ignoresSafeArea()

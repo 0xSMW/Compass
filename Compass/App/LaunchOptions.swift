@@ -97,4 +97,33 @@ enum ScreenVariant: String, Equatable {
     case nothingSaid = "nothing-said"
     /// C3 at 21:10 after the evening question was closed: Today's "Look back" notice.
     case lookBack = "look-back"
+
+    // Keyboard and long-text states (DesignSystem typing layout; renders/ios/extra and renders/ios-se).
+    /// C3 with today's note open in "Edit note", keyboard up.
+    case editNote = "edit-note"
+    /// C3 with a voice note saved without words, opened on "Add words", keyboard up.
+    case addWords = "add-words"
+    /// C3 with today's note asking "Delete this note?".
+    case deleteNote = "delete-note"
+    /// G1 with "Add a part" open, keyboard up.
+    case addPart = "add-part"
+    /// G1 with "Edit part" open on the first part, keyboard up.
+    case editPart = "edit-part"
+    /// G1 with "Remove this part?" up.
+    case removePart = "remove-part"
+    /// Long words where the boards have short ones: the goal and intention (subject lines, B1), the typed
+    /// step (B5) and the typed note (C10).
+    case longText = "long-text"
+    /// C10 typing "Change step" on a long step title.
+    case changeStep = "change-step"
+    /// I2 with a note saved today: the notice, then the note row under it.
+    case noteUnderNotice = "note-under-notice"
+
+    /// The harness draws a keyboard and lays the screen out as if it were up (sheets ride on it).
+    var simulatesKeyboard: Bool {
+        switch self {
+        case .editNote, .addWords, .addPart, .editPart: true
+        default: false
+        }
+    }
 }

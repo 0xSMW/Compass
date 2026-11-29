@@ -81,6 +81,8 @@ struct StepCard: View {
     var onUndo: () -> Void = {}
     var onOptions: () -> Void = {}
     var onPlan: () -> Void = {}
+    /// VoiceOver label of the empty card's + ("Set the next goal" when the goal has ended).
+    var planLabel: String = "Plan a step"
     /// Hide the ••• button (C6 while the options sheet is up).
     var showsOptions: Bool = true
 
@@ -97,7 +99,7 @@ struct StepCard: View {
                 label.frame(maxWidth: .infinity, alignment: .leading)
                 switch state {
                 case .empty:
-                    CircleButton(.plus, label: "Plan a step", style: .ink, action: onPlan)
+                    CircleButton(.plus, label: planLabel, style: .ink, action: onPlan)
                 default:
                     if showsOptions { IconButton(.more, label: "Step options", bare: true, action: onOptions) }
                     CompletionCircle(isDone: $done) { onToggle($0) }
@@ -173,47 +175,67 @@ struct CompassSheet<Content: View, Actions: View>: View {
     @ViewBuilder var actions: Actions
 
     @Environment(\.screenMetrics) private var metrics
+    @Environment(\.motionReduced) private var reduced
+
+    /// Under the escape link: 792 to the bottom edge on the design frame.
+    private static var bottomMargin: CGFloat { ScreenMetrics.designHeight - ScreenMetrics.safeBottom }
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            Color.scrim
-                .ignoresSafeArea()
-                .onTapGesture(perform: onDismiss)
-                .accessibilityHidden(true)
-            SheetLayout(preferred: height, contentTop: contentTop,
-                        maxHeight: metrics.size.height - metrics.y(ScreenMetrics.safeTop)) {
-                ViewThatFits(in: .vertical) {
-                    contentColumn
-                    ScrollView { contentColumn }
-                        .scrollIndicators(.hidden)
-                        .scrollBounceBehavior(.basedOnSize)
-                }
-                VStack(spacing: 0) {
-                    VStack(spacing: Space.s) { actions }
-                        .padding(.bottom, 4)
-                    LinkButton(dismissTitle, action: onDismiss)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 48)
-                    Color.clear.frame(height: ScreenMetrics.designHeight - ScreenMetrics.safeBottom)
-                }
-                .padding(.horizontal, Space.inset)
-            }
-            .frame(maxWidth: .infinity)
-            .background(alignment: .top) {
-                UnevenRoundedRectangle(topLeadingRadius: Radius.card, bottomLeadingRadius: Radius.sheetBottom,
-                                       bottomTrailingRadius: Radius.sheetBottom, topTrailingRadius: Radius.card, style: .continuous)
-                    .fill(Color.raised)
-                    .overlay(alignment: .top) {
-                        Capsule().fill(Color.line2).frame(width: 40, height: 5).padding(.top, Space.xs)
-                    }
+        GeometryReader { proxy in
+            // Keyboard up (a field in this sheet is focused: the sheet is modal): the sheet rides on the
+            // keys, so its field, Save and Cancel stay in sight (spec: typed text that would land under the
+            // keyboard rides on it). Its bottom margin tucks behind the keyboard.
+            let lift = CGFloat(TypingLayout.sheetLift(containerBottom: Double(proxy.frame(in: .global).maxY),
+                                                      keyboardTop: KeyboardFrame.shared.top.map { Double($0) },
+                                                      margin: Double(Self.bottomMargin)))
+            let maxHeight = CGFloat(TypingLayout.sheetMaxHeight(containerHeight: Double(proxy.size.height),
+                                                                safeTop: Double(metrics.y(ScreenMetrics.safeTop)),
+                                                                lift: Double(lift)))
+            ZStack(alignment: .bottom) {
+                Color.scrim
+                    .onTapGesture(perform: onDismiss)
                     .accessibilityHidden(true)
+                sheet(maxHeight: maxHeight)
+                    .padding(.bottom, lift)
+                    .animation(reduced ? nil : .easeOut(duration: 0.25), value: lift)
             }
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel(label)
-            .accessibilityAddTraits(.isModal)
-            .accessibilityAction(.escape, onDismiss)
+            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .bottom)
         }
         .ignoresSafeArea()
+    }
+
+    private func sheet(maxHeight: CGFloat) -> some View {
+        SheetLayout(preferred: height, contentTop: contentTop, maxHeight: maxHeight) {
+            ViewThatFits(in: .vertical) {
+                contentColumn
+                ScrollView { contentColumn }
+                    .scrollIndicators(.hidden)
+                    .scrollBounceBehavior(.basedOnSize)
+            }
+            VStack(spacing: 0) {
+                VStack(spacing: Space.s) { actions }
+                    .padding(.bottom, 4)
+                LinkButton(dismissTitle, action: onDismiss)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 48)
+                Color.clear.frame(height: ScreenMetrics.designHeight - ScreenMetrics.safeBottom)
+            }
+            .padding(.horizontal, Space.inset)
+        }
+        .frame(maxWidth: .infinity)
+        .background(alignment: .top) {
+            UnevenRoundedRectangle(topLeadingRadius: Radius.card, bottomLeadingRadius: Radius.sheetBottom,
+                                   bottomTrailingRadius: Radius.sheetBottom, topTrailingRadius: Radius.card, style: .continuous)
+                .fill(Color.raised)
+                .overlay(alignment: .top) {
+                    Capsule().fill(Color.line2).frame(width: 40, height: 5).padding(.top, Space.xs)
+                }
+                .accessibilityHidden(true)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(.isModal)
+        .accessibilityAction(.escape, onDismiss)
     }
 
     private var contentColumn: some View {
