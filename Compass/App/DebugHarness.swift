@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import CompassCore
 
 /// What an `AppModel` runs on when the launch harness (`-screen`, `-tapthrough`) replaces the live
@@ -117,7 +118,10 @@ enum LaunchHarness {
 struct SimulatedKeyboard: View {
     var body: some View {
         GeometryReader { outer in
-            let metrics = ScreenMetrics(size: outer.size, safeArea: outer.safeAreaInsets)
+            // The window's own safe area: the outer reader's shrinks while a real keyboard is up (a focused
+            // field brings it up on simulators without a hardware keyboard), which made an SE look like a
+            // Face ID phone.
+            let metrics = ScreenMetrics(size: outer.size, safeArea: EdgeInsets(top: 0, leading: 0, bottom: Self.windowBottomInset, trailing: 0))
             GeometryReader { inner in
                 let height = metrics.estimatedKeyboardHeight
                 KeyboardPlaceholder()
@@ -132,6 +136,11 @@ struct SimulatedKeyboard: View {
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+
+    @MainActor private static var windowBottomInset: CGFloat {
+        UIApplication.shared.connectedScenes.lazy.compactMap { $0 as? UIWindowScene }
+            .compactMap { $0.windows.first?.safeAreaInsets.bottom }.first ?? 0
     }
 }
 

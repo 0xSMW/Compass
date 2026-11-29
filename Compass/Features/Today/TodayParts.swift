@@ -30,6 +30,8 @@ struct TodayNoteField: View {
                 .contentShape(shape)
             CircleButton(.ok, label: saveLabel, style: .fill, action: onSave)
         }
+        // Its own height (one to four lines), drawn up out of the 56pt slot.
+        .fixedSize(horizontal: false, vertical: true)
         .frame(height: 56, alignment: .bottom)
         .dynamicTypeSize(...DynamicTypeSize.accessibility2)
     }
