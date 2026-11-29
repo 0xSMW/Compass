@@ -3,6 +3,9 @@ import XCTest
 @testable import CompassCore
 
 /// `BackgroundTaskHolder`: one task at a time, each ended exactly once, on release or on expiration.
+///
+/// The tests are `async`: Swift 6.2's Linux test discovery crashes casting a `@MainActor` class's
+/// synchronous test methods (CI's `swift test`).
 @MainActor
 final class BackgroundTaskHolderTests: XCTestCase {
     func makeHolder(_ tasks: FakeBackgroundTasks) -> BackgroundTaskHolder {
