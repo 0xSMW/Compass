@@ -11,13 +11,14 @@ extension AppModel {
         recorder.permission == .denied || conditions.microphone == .denied ? .denied : conditions.microphone
     }
 
-    /// Whether speech can become text, for the docks. Reads the conditions (refreshed on each foreground,
-    /// so a screen redraws after Settings) and the live transcriber.
+    /// Whether speech can become text, for the docks. Reads the conditions (refreshed on each foreground and
+    /// after a failed start, so a screen redraws after Settings) and the transcriber's permission. The
+    /// on-device model comes from `conditions.speechOnDevice` only: looking up a recogniser is too costly for
+    /// a view body, and `VoiceCapture.start` checks it again before every take.
     var voiceSpeechStatus: SpeechStatus {
         let permission: PermissionState = transcriber.permission == .denied || conditions.speech == .denied
             ? .denied : transcriber.permission
-        return VoiceRules.speechStatus(permission: permission,
-                                       hasOnDeviceModel: conditions.speechOnDevice && transcriber.canTranscribeOnDevice)
+        return VoiceRules.speechStatus(permission: permission, hasOnDeviceModel: conditions.speechOnDevice)
     }
 
     /// A take failed to start: remember what the take found in the conditions, so every dock shows it
