@@ -21,8 +21,26 @@ final class VoicePlayback {
     @ObservationIgnored private var loading: Set<String> = []
     private let storage: VoiceStorage
 
+    /// The interruption observer (a call, Siri, an alarm). Kept for the player's lifetime; the player is
+    /// the process-wide `shared` one, so it is never removed.
+    @ObservationIgnored private var interruptionObserver: NSObjectProtocol?
+
     init(storage: VoiceStorage = .shared) {
         self.storage = storage
+        // A call stops the player for good: without this it would show "playing" after the call until tapped.
+        interruptionObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification, object: AVAudioSession.sharedInstance(), queue: .main
+        ) { [weak self] note in
+            guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  AVAudioSession.InterruptionType(rawValue: raw) == .began else { return }
+            MainActor.assumeIsolated { self?.interrupted() }
+        }
+    }
+
+    /// The system took the audio session: the player has already paused; end it and reset the state.
+    private func interrupted() {
+        guard player != nil || playingFile != nil else { return }
+        stop()
     }
 
     func isPlaying(_ fileName: String?) -> Bool {

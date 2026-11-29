@@ -7,22 +7,26 @@ import CompassCore
 
 /// Speech to text on the phone, never on a server.
 ///
-/// Uses `SFSpeechRecognizer` with `requiresOnDeviceRecognition = true`. If the language has no
-/// on-device model, it fails (`TranscriberError.failed`) instead of falling back to Apple's servers;
-/// the evening then shows "Couldn't turn this recording into text." (D6b) and typing still works.
+/// Uses `SFSpeechRecognizer` with `requiresOnDeviceRecognition = true`, in the user's preferred language
+/// (`VoiceRules.recognitionLocale`). When that language has no on-device model, `canTranscribeOnDevice`
+/// is false and the app checks it before recording (`VoiceRules.startProblem`: "Type instead"); it never
+/// falls back to Apple's servers or to English, which would turn other languages into wrong words.
 ///
 /// Live words come from the recorder's own audio buffers (`LiveAudioRecorder.addConsumer`), so the
 /// microphone is opened once and the saved m4a and the transcript match.
-// @unchecked Sendable: only immutable lets (a thread-safe recorder and a Sendable storage value).
+// @unchecked Sendable: only immutable lets (a thread-safe recorder, a Sendable storage value and a
+// Sendable closure).
 final class LiveSpeechTranscriber: CompassCore.SpeechTranscriber, @unchecked Sendable {
     private let source: LiveAudioRecorder
     private let storage: VoiceStorage
-    private let locale: Locale
+    /// The user's languages, most preferred first (read on each use: they can change while Compass runs).
+    private let preferredLanguages: @Sendable () -> [String]
 
-    init(source: LiveAudioRecorder, storage: VoiceStorage = .shared, locale: Locale = .current) {
+    init(source: LiveAudioRecorder, storage: VoiceStorage = .shared,
+         preferredLanguages: @escaping @Sendable () -> [String] = { Locale.preferredLanguages }) {
         self.source = source
         self.storage = storage
-        self.locale = locale
+        self.preferredLanguages = preferredLanguages
     }
 
     // MARK: Permission
@@ -47,13 +51,25 @@ final class LiveSpeechTranscriber: CompassCore.SpeechTranscriber, @unchecked Sen
         }
     }
 
-    /// A recogniser for the user's language (English as a fallback) that can run on the phone.
-    private func onDeviceRecognizer() -> SFSpeechRecognizer? {
-        let candidates = [SFSpeechRecognizer(locale: locale), SFSpeechRecognizer(locale: Locale(identifier: "en-US"))]
-        return candidates.compactMap { $0 }.first { $0.supportsOnDeviceRecognition && $0.isAvailable }
+    /// A recogniser for the user's preferred language that runs on the phone, or nil (no fallback to
+    /// another language).
+    private func languageRecognizer() -> SFSpeechRecognizer? {
+        let supported = SFSpeechRecognizer.supportedLocales().map(\.identifier)
+        guard let identifier = VoiceRules.recognitionLocale(preferred: preferredLanguages(), supported: supported),
+              let recognizer = SFSpeechRecognizer(locale: Locale(identifier: identifier)),
+              recognizer.supportsOnDeviceRecognition else { return nil }
+        return recognizer
     }
 
-    var canTranscribeOnDevice: Bool { onDeviceRecognizer() != nil }
+    /// The same recogniser, when it can take audio now (`isAvailable` can dip briefly; that is a failed
+    /// take, not a missing model).
+    private func onDeviceRecognizer() -> SFSpeechRecognizer? {
+        guard let recognizer = languageRecognizer(), recognizer.isAvailable else { return nil }
+        return recognizer
+    }
+
+    /// Checked before recording (`VoiceCapture.start`) and on each foreground (`conditions.speechOnDevice`).
+    var canTranscribeOnDevice: Bool { languageRecognizer() != nil }
 
     // MARK: Live
 

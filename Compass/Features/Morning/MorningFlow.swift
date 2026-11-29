@@ -101,11 +101,13 @@ extension AppModel {
             do {
                 guard try await voice.start(recorder: recorder, transcriber: transcriber) else { return }
                 replace(with: .b2)
-            } catch let problem as VoiceCapture.StartError {
-                session.micProblem = problem
             } catch {
-                session.micProblem = .unavailable
+                // The dock shows why (I1 pattern; "Try again" for a busy microphone) on this screen.
+                let problem = VoiceRules.problem(forStartError: error)
+                noteVoiceProblem(problem)
+                session.micProblem = problem
             }
+
         }
     }
 

@@ -109,7 +109,7 @@ struct EveningReflectView: View {
                 CompassText(question, style: .title)
                     .accessibilityAddTraits(.isHeader)
                     .region(.focal)
-                TypeInsteadDock(reason: problem) {
+                TypeInsteadDock(reason: problem, onRetry: { model.startEveningListening() }) {
                     session.micProblem = nil
                     session.typing = true
                 }

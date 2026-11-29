@@ -98,6 +98,14 @@ final class ScreenshotTests: XCTestCase {
             (.e2, "long-reflection", "E2-long-reflection", ["label BEGINSWITH 'Counts toward'", "label == 'Edit'"]),
             (.d3, "nothing-said", "D3-nothing-said", ["label == 'Back to the question'", "label == 'Stop and save'"]),
             (.c3, "look-back", "C3-look-back", ["label == 'Look back on today'"]),
+            // Voice: speech off / no on-device model / a busy microphone / a take the system ended.
+            (.b1, "speech-off", "B1-speech-off", ["label == 'Type instead'", "label == 'Turn on speech recognition'"]),
+            (.b1, "speech-unsupported", "B1-speech-unsupported", ["label == 'Type instead'"]),
+            (.b1, "mic-unavailable", "B1-mic-unavailable", ["label == 'Try again'", "label == 'Type instead'"]),
+            (.c5, "speech-off", "C5-speech-off", ["label == 'Turn on speech recognition'"]),
+            (.c1, "mic-unavailable", "C1-mic-unavailable", ["label == 'Try again'"]),
+            (.d5, "take-ended", "D5-take-ended", ["label == 'Dismiss'"]),
+            (.c1, "time-limit", "C1-time-limit", ["label == 'Dismiss'"]),
         ]
         for (id, variant, name, controls) in extras {
             for ax5 in [false, true] {

@@ -85,15 +85,24 @@ struct OnboardingGoalQuestionView: View {
             }
             .scrollingRegion(.focalTop)
 
-            VoiceDock(micMode: .rings, micLabel: "Say your goal", onKeyboard: {
-                draft.answering = false
-                model.replace(with: .a4k)
-            }, onMic: {
-                onboardingStartListening(model: model, draft: draft, answering: false) {
+            if let problem = ritualMicProblem(model, nil), problem.blocksRecording {
+                // Microphone or speech recognition off, no on-device model, storage full: typing (I1 pattern).
+                TypeInsteadDock(reason: problem) {
+                    draft.answering = false
                     model.replace(with: .a4k)
                 }
-            })
-            .region(.dock)
+            } else {
+                VoiceDock(micMode: .rings, micLabel: "Say your goal", onKeyboard: {
+                    draft.answering = false
+                    model.replace(with: .a4k)
+                }, onMic: {
+                    onboardingStartListening(model: model, draft: draft, answering: false) {
+                        model.replace(with: .a4k)
+                    }
+                })
+                .region(.dock)
+            }
+
         }
     }
 }

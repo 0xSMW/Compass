@@ -23,6 +23,7 @@ Packages/CompassCore/           Pure Swift, Linux-buildable. `swift test` runs h
                                 audio tombstone pruning
     Backup.swift                BackupRestoring, BackupReader (waits for iCloud placeholders), R3 reasons
     Services.swift              AudioRecorder, SpeechTranscriber, CloudAssist protocols (+ errors)
+    VoiceRules.swift            what blocks a take, failure mapping, screen awake, recognition language
     Fakes.swift                 FakeAudioRecorder, FakeSpeechTranscriber, FakeCloudAssist (deterministic)
     ScreenID.swift              Flow + ScreenID (all 66 board states), captions, design render names
     Fixtures.swift              Board copy, history, SystemConditions, ScreenFixture, fixture(for:)
@@ -334,7 +335,40 @@ synchronous.
   builds, so `model.cloudHelpConfigured` is false and A7/H1 say "Not set up"; use `model.cloudHelpOn`, not
   `settings.cloudAssist`, to decide whether to ask. `NetworkMonitor` (NWPathMonitor) retries D6 on reconnect.
 - Recording: `LiveAudioRecorder` ends a take on interruption/route loss and keeps it for `stop()`; the level
-  stream finishing while listening makes `VoiceCapture` call `onSilence` (save as after a pause).
+  stream finishing while listening makes `VoiceCapture` call `onSilence` (save as after a pause) and set
+  `endNotice = .interrupted`. The session is `.playAndRecord` with `.defaultToSpeaker`, `.duckOthers` and
+  `.allowBluetoothA2DP`: Bluetooth headphones stay the output route, the microphone stays the phone's (HFP
+  would switch the headset to call mode mid-start and record at call quality).
+- Voice rules (CompassCore `VoiceRules.swift`, tested on Linux), wired by `VoiceCapture` and the docks:
+  - Before recording, `VoiceRules.startProblem`: microphone off (I1), storage full (I4), then speech
+    recognition off (`.speechOff`) or no on-device model for the user's language (`.noSpeechModel`).
+    The speech problems stop every take whose words are the answer (goal, intention, step, why,
+    reflection), so the dock offers "Type instead" in the I1 pattern before anything is recorded. A Today
+    note (`keepsAudioWithoutWords`) still records and is kept as audio without words; its notes row says so.
+    Audio is never deleted because transcription was unavailable.
+  - Docks read `ritualMicProblem` = `VoiceRules.dockProblem`: the conditions (`conditions.microphone`,
+    `speech`, `speechOnDevice`, `storageFull`, refreshed on each foreground and by `noteVoiceProblem` after a
+    failed start) before the session's last failure, so a permission turned back on unlocks the dock.
+    `.unavailable` (a call holds the microphone) keeps the mic: "Try again" on 712, typing as the link, no
+    Settings link (`VoiceProblem.opensSettings`).
+  - Recognition language: `VoiceRules.recognitionLocale` picks the recogniser for the first of
+    `Locale.preferredLanguages`; none means `canTranscribeOnDevice == false` (no English fallback).
+  - Ended for the user: `TakeEnd` (`.interrupted`, `.backgrounded`, `.timeLimit` from
+    `SilenceDetector.stopReason`) sets `voice.endNotice`; the screen saves through `onSilence` as usual and the
+    notice shows in Today's notes row or above the dock elsewhere (`VoiceSessionModifier`), until × or the
+    next take.
+  - Screen awake: `VoiceSessionModifier` (on `RootView`) sets `isIdleTimerDisabled` from
+    `VoiceRules.keepsScreenAwake` (a take starting/listening/stopping, or B1 breathing with its voice dock,
+    and only while active), so every way a take ends restores it. Entering the background ends a running take
+    (`voice.systemEnded(.backgrounded)`) under a short background task, since the app has no background audio.
+  - The start cue is a light haptic played before the microphone opens; there is no VoiceOver "Listening"
+    (it would be picked up by the live microphone).
+  - `VoicePlayback` stops on `AVAudioSession.interruptionNotification` (a call), so it never stays "playing".
+  - Fakes simulate each failure: `FakeAudioRecorder(permission:storageFull:microphoneInUse:)` and
+    `endTakeBySystem()`, `FakeSpeechTranscriber(permission:fails:hasOnDeviceModel:)`; flows in
+    `CompassTests/VoiceFlowTests.swift`; screenshot extras `-variant speech-off | speech-unsupported |
+    mic-unavailable | take-ended | time-limit`.
+
 - Reminders: weekly repeating calendar triggers (`NotificationPlanner.schedule`) plus a background app refresh
   (`ReminderRefresh`, task id in project.yml). Trigger components come from CompassCore `ReminderTrigger`:
   floating (no time zone, the device's calendar) while the rhythm follows the phone, so after a flight 07:00

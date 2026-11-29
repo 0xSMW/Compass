@@ -37,6 +37,8 @@ struct TodayView: View {
     @State private var levels: [Float] = []
     /// Microphone off / storage full after tapping Note: shown in the notes row until fixed.
     @State private var showsRecordingBlock = false
+    /// The last Note tap found the microphone busy (a call): "The microphone isn't available right now."
+    @State private var micUnavailable = false
     @State private var configured = false
     /// Screenshot variant: the note opens on "Delete this note?".
     @State private var noteStartsConfirmingDelete = false
@@ -138,6 +140,9 @@ struct TodayView: View {
             }
         default: break
         }
+        #if DEBUG
+        if model.launch.variant == .micUnavailable { micUnavailable = true } // screenshot extra
+        #endif
     }
 
     // MARK: Header (goal + intention, grows down from 128)
@@ -163,7 +168,10 @@ struct TodayView: View {
     @ViewBuilder
     private func notesRow(_ today: Day?) -> some View {
         let latest = today?.notes.last
-        if mode == .recording {
+        if mode == .recording, let wordless = wordlessProblem {
+            // Speech can't become text: no live words to show, so say the note is kept as audio.
+            VoiceProblemNotice(problem: wordless, wordlessNote: true) { model.openSystemSettings() }
+        } else if mode == .recording {
             LiveTranscript(settled: liveWords.settled, pending: liveWords.pending)
                 .lineLimit(3)
                 .truncationMode(.head)
@@ -181,13 +189,20 @@ struct TodayView: View {
     }
 
     private var hasNotice: Bool {
-        (showsRecordingBlock && RecordingBlock(model.conditions) != nil) || model.saveFailed
+        micUnavailable || capture.endNotice != nil
+            || (showsRecordingBlock && RecordingBlock(model.conditions) != nil) || model.saveFailed
             || model.timeZoneChange != nil || model.showsNotificationsNotice
     }
 
     @ViewBuilder
     private var notice: some View {
-        if showsRecordingBlock, let block = RecordingBlock(model.conditions) {
+        if micUnavailable {
+            // A call holds the microphone: say so; Try again records once it is free.
+            VoiceProblemNotice(problem: .unavailable) { Task { await startRecording() } }
+        } else if let end = capture.endNotice {
+            // The system (or the 5-minute cap) ended the last note: it was saved; say why it stopped.
+            TakeEndNotice(end: end) { capture.endNotice = nil }
+        } else if showsRecordingBlock, let block = RecordingBlock(model.conditions) {
             SystemRecordingNotice(block: block, showsAction: true) {
                 switch block {
                 case .microphoneOff: model.turnOnMicrophone()
@@ -278,7 +293,18 @@ struct TodayView: View {
     }
 
     /// Settings › Start with: Typing.
-    private var typingFirst: Bool { model.prefersTyping }
+    /// Also when speech can't become text (speech recognition off, no on-device model): typing is the way
+    /// to words; the circle still records a note kept as audio.
+    private var typingFirst: Bool { model.prefersTyping || model.voiceSpeechStatus.isUnavailable }
+
+    /// While recording: speech can't become text, so the note is saved as audio (`VoiceProblem.wordlessNoteText`).
+    private var wordlessProblem: VoiceProblem? {
+        switch model.voiceSpeechStatus {
+        case .denied: .speechOff
+        case .noOnDeviceModel: .noSpeechModel
+        case .available, .notDetermined: nil
+        }
+    }
 
     private func isComposing(_ mode: Mode) -> Bool {
         switch mode {
@@ -332,10 +358,13 @@ struct TodayView: View {
             return
         }
         showsRecordingBlock = false
+        micUnavailable = false
         capture.onSilence = { Task { _ = await finishRecording(save: true) } }
         do {
             // false: a take was already starting, or this one was cancelled before it began.
-            guard try await capture.start(recorder: model.recorder, transcriber: model.transcriber) else { return }
+            // A note keeps its audio without words, so speech being off doesn't stop it.
+            guard try await capture.start(recorder: model.recorder, transcriber: model.transcriber,
+                                          keepsAudioWithoutWords: true) else { return }
         } catch VoiceCapture.StartError.microphoneOff {
             model.conditions.microphone = .denied
             showsRecordingBlock = true
@@ -345,6 +374,8 @@ struct TodayView: View {
             showsRecordingBlock = true
             return
         } catch {
+            // Anything else: the microphone is busy (a phone or FaceTime call holds it).
+            micUnavailable = true
             return
         }
         mode = .recording

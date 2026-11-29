@@ -83,6 +83,7 @@ final class SystemServices {
         var c = model.conditions
         c.microphone = PermissionMonitor.microphone
         c.speech = PermissionMonitor.speech
+        c.speechOnDevice = model.transcriber.canTranscribeOnDevice
         c.notifications = await PermissionMonitor.notifications()
         c.storageFull = StorageMonitor.isFull
         if c != model.conditions { model.conditions = c }
@@ -247,9 +248,11 @@ final class SystemServices {
         if started { defaults.set(dismissed, forKey: Key.noticeDismissed) }
     }
 
-    // MARK: Recording checks (I1, I4)
+    // MARK: Recording checks (I1, I4, speech)
 
-    /// Before a recording: ask for the microphone if iOS hasn't yet, then report what blocks it.
+    /// Before a recording: ask for the microphone and speech if iOS hasn't yet, record whether speech can
+    /// become text on this phone (`conditions.speech`, `speechOnDevice`), then report what blocks a note.
+    /// Speech being unavailable doesn't block a note (it is kept as audio, `VoiceRules.startProblem`).
     func prepareToRecord() async -> RecordingBlock? {
         guard let model else { return nil }
         if PermissionMonitor.microphone == .notDetermined { _ = await model.recorder.requestPermission() }
@@ -257,12 +260,14 @@ final class SystemServices {
         if PermissionMonitor.speech == .notDetermined { _ = await model.transcriber.requestPermission() }
         model.conditions.microphone = PermissionMonitor.microphone
         model.conditions.speech = PermissionMonitor.speech
+        model.conditions.speechOnDevice = model.transcriber.canTranscribeOnDevice
         model.conditions.storageFull = StorageMonitor.isFull
         return RecordingBlock(model.conditions)
     }
 }
 
-/// Why a recording can't start.
+/// Why a Today note can't start recording (the notes-row notice). The rule is CompassCore's
+/// `VoiceRules.startProblem` for an answer that keeps its audio without words.
 enum RecordingBlock: Equatable {
     /// I1: "The microphone is off for Compass."
     case microphoneOff
@@ -270,8 +275,11 @@ enum RecordingBlock: Equatable {
     case storageFull
 
     init?(_ conditions: SystemConditions) {
-        if conditions.microphone == .denied { self = .microphoneOff; return }
-        if conditions.storageFull { self = .storageFull; return }
-        return nil
+        switch VoiceRules.startProblem(microphone: conditions.microphone, speech: conditions.speechStatus,
+                                       storageFull: conditions.storageFull, keepsAudioWithoutWords: true) {
+        case .microphoneOff?: self = .microphoneOff
+        case .storageFull?: self = .storageFull
+        default: return nil
+        }
     }
 }

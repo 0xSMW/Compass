@@ -58,40 +58,47 @@ struct TranscriptScroll: View {
 /// I1 / I4: recording can't start, so the notice sits just above the dock (grows up from 660), "Type
 /// instead" takes the 712 line and the fix is a link under it. The one implementation for the live
 /// rituals (B1, B4, B7, D3) and the I1/I4 screens, which are those rituals with the microphone off or
-/// storage full.
+/// storage full. Speech recognition off and no on-device model use the same pattern (typing is the way
+/// in; only a denied permission gets the Settings link). A microphone that wasn't available (a call holds
+/// it) isn't a setting: the microphone stays on 712 as "Try again" and typing is the link.
 struct TypeInsteadDock: View {
     let reason: VoiceCapture.StartError
+    var onRetry: (() -> Void)?
     let onType: () -> Void
+
+    init(reason: VoiceCapture.StartError, onRetry: (() -> Void)? = nil, onType: @escaping () -> Void) {
+        self.reason = reason
+        self.onRetry = onRetry
+        self.onType = onType
+    }
 
     var body: some View {
         Group {
-            Notice(icon: reason == .storageFull ? .disk : .micoff, text: noticeText, centred: reason != .storageFull)
+            Notice(icon: reason == .storageFull ? .disk : .micoff, text: reason.noticeText,
+                   centred: reason == .microphoneOff || reason == .unavailable)
                 .region(.growsUp(bottom: 660))
-            PrimaryButton("Type instead", icon: .kb, action: onType)
-                .region(.buttonDock)
-            LinkButton(linkTitle) { Self.openSettings() }
-                .frame(maxWidth: .infinity)
-                .region(.linkDock)
+            if reason == .unavailable, let onRetry {
+                PrimaryButton("Try again", icon: .mic, action: onRetry)
+                    .region(.buttonDock)
+                LinkButton("Type instead", action: onType)
+                    .frame(maxWidth: .infinity)
+                    .region(.linkDock)
+            } else {
+                PrimaryButton("Type instead", icon: .kb, action: onType)
+                    .region(.buttonDock)
+                if reason.opensSettings, let fix = reason.fixTitle {
+                    LinkButton(fix) { Self.openSettings() }
+                        .frame(maxWidth: .infinity)
+                        .region(.linkDock)
+                }
+            }
         }
-    }
-
-    private var noticeText: String {
-        switch reason {
-        case .storageFull: "Your iPhone is full, so audio can’t be saved. Typing still works, and nothing you saved before is affected."
-        case .microphoneOff: "The microphone is off for Compass."
-        case .unavailable: "The microphone isn’t available right now."
-        }
-    }
-
-    private var linkTitle: String {
-        reason == .storageFull ? "Manage storage" : "Turn on the microphone"
     }
 
     @MainActor static func openSettings() {
         if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
     }
 }
-
 /// Typing in a ritual: the action rides above the keyboard at 436–492. With `drawsKeyboard` (fixture
 /// screenshots) the keyboard is drawn; in the app the real keyboard rises underneath. `leading` shares
 /// the action's row (B5's part chip on small phones, where it can't fit under the field).
@@ -125,12 +132,11 @@ extension AboveKeyboardAction where Leading == EmptyView {
     }
 }
 
-/// The current recording situation for a ritual dock: nil when recording can start. The last failed
-/// start, else the microphone permission, else full storage (I1, I4).
+/// The current recording situation for a ritual dock: nil when recording can start. The live
+/// conditions (microphone, speech recognition, on-device model, storage) first, then the last failed
+/// start; a permission turned back on in Settings clears it (`VoiceRules.dockProblem`).
 @MainActor
 func ritualMicProblem(_ model: AppModel, _ last: VoiceCapture.StartError?) -> VoiceCapture.StartError? {
-    if let last { return last }
-    if model.recorder.permission == .denied || model.conditions.microphone == .denied { return .microphoneOff }
-    if model.conditions.storageFull { return .storageFull }
-    return nil
+    VoiceRules.dockProblem(lastFailure: last, microphone: model.voiceMicrophone, speech: model.voiceSpeechStatus,
+                           storageFull: model.conditions.storageFull)
 }

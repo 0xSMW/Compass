@@ -113,7 +113,13 @@ final class LiveAudioRecorder: AudioRecorder, @unchecked Sendable {
         }
 
         let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .duckOthers])
+        // `.allowBluetoothA2DP`: AirPods and other Bluetooth headphones stay the output route while Compass
+        // records, so other audio (ducked) keeps playing in the ears instead of jumping to the speaker. The
+        // microphone stays the phone's: `.allowBluetooth` (HFP) would switch the headset into its call mode
+        // as the take starts (a route change mid-start that ends the take, see `observeEngine`) and record
+        // at call quality; the rituals are spoken while looking at the phone, so its microphone is close.
+        // `.defaultToSpeaker` applies only when nothing is connected.
+        try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .duckOthers, .allowBluetoothA2DP])
         try session.setActive(true, options: .notifyOthersOnDeactivation)
 
         let engine = AVAudioEngine()

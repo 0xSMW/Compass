@@ -126,4 +126,15 @@ enum ScreenVariant: String, Equatable {
         default: false
         }
     }
+    /// Speech Recognition off for Compass: B1 "Type instead" with the Settings link; C5 a note kept as audio.
+    case speechOff = "speech-off"
+    /// No on-device speech model for the user's language: B1 "Type instead", no link.
+    case speechUnsupported = "speech-unsupported"
+    /// The microphone was busy (a call): B1 "Try again"; C1 the notes-row notice.
+    case micUnavailable = "mic-unavailable"
+    /// The system ended the last take (a call): the notice above the dock (D5).
+    case takeEnded = "take-ended"
+    /// The last take hit the 5-minute cap: the notice in Today's notes row (C1).
+    case timeLimit = "time-limit"
+
 }

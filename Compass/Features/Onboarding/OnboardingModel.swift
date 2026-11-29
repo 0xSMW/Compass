@@ -207,8 +207,14 @@ extension AppModel {
                 draft.answering = answering
                 replace(with: .a3)
             } catch {
+                let problem = VoiceRules.problem(forStartError: error)
+                noteVoiceProblem(problem)
+                // A2 shows a blocking problem in its dock (I1 pattern, "Type instead"); the A4b answer and a
+                // busy microphone go straight to typing, as before.
+                if problem.blocksRecording, !answering { return }
                 orType()
             }
+
         }
     }
 

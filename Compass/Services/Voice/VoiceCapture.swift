@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import UIKit
 import CompassCore
 
 /// One spoken answer at a time (intention, step, why, reflection), across the screens that draw it.
@@ -11,18 +12,20 @@ import CompassCore
 /// - Words land as said (`settled` ink, `pending` dim).
 /// - Levels feed the waveform (`levels`, newest last) or the level bar (Reduce Motion).
 /// - Stops on silence once words have landed (`onSilence`), or when the view taps stop.
-/// - VoiceOver hears "Listening" when it starts; the caller announces "Saved" once it has saved.
+/// - Checks before recording: no take starts when its words can't come out (speech recognition off, no
+///   on-device model) unless the answer keeps its audio alone (a Today note); see `VoiceRules`.
+/// - When the system ends a take (a call, a lost headset, Compass leaving the screen) or it reaches the
+///   5-minute cap, what was said is saved through `onSilence` and `endNotice` says why.
+/// - A light haptic marks the start, played before the microphone opens. No VoiceOver "Listening": spoken
+///   while the microphone is live it lands in the transcript. The caller announces "Saved" once saved.
 @MainActor
 @Observable
 final class VoiceCapture {
     enum State: Equatable { case idle, starting, listening, stopping }
 
-    /// Why a recording couldn't start. The dock becomes "Type instead" (I1 / I4 copy).
-    enum StartError: Error, Equatable {
-        case microphoneOff
-        case storageFull
-        case unavailable
-    }
+    /// Why a recording couldn't start (`VoiceProblem`, CompassCore). A blocking problem turns the dock into
+    /// "Type instead" (I1 / I4 pattern); `.unavailable` keeps the microphone with "Try again".
+    typealias StartError = VoiceProblem
 
     /// What was said: the saved audio (always kept) and the words, if speech-to-text worked.
     struct Take {
@@ -38,6 +41,9 @@ final class VoiceCapture {
     private(set) var settled = ""
     private(set) var pending = ""
     private(set) var levels: [Float] = []
+    /// The last take was ended by the system or the length cap, not the user. Shown as a notice where
+    /// the user lands (Today's notes row, or above the dock) until dismissed or the next take starts.
+    var endNotice: TakeEnd?
 
     /// Called once when the speaker goes quiet after talking. The view saves, as if stop was tapped.
     @ObservationIgnored var onSilence: (() -> Void)?
@@ -46,12 +52,18 @@ final class VoiceCapture {
     @ObservationIgnored private var transcriptTask: Task<Void, Never>?
     @ObservationIgnored private var levelTask: Task<Void, Never>?
     @ObservationIgnored private var watchTask: Task<Void, Never>?
+    /// The length cap for one take (5 minutes; tests shorten it). Hitting it sets `endNotice = .timeLimit`.
+    private let maxDuration: TimeInterval
     @ObservationIgnored private var silence = SilenceDetector()
     @ObservationIgnored private var startedAt = Date()
     /// Bumped by every start and by a stop during `.starting`. A start that finds the generation
     /// changed after one of its awaits was cancelled: it stops its own recorder and returns false,
     /// so no take keeps listening without an owner.
     @ObservationIgnored private var generation = 0
+
+    init(maxDuration: TimeInterval = SilenceDetector().maxDuration) {
+        self.maxDuration = maxDuration
+    }
 
     var text: String { TranscriptUpdate(settled: settled, pending: pending).text }
     var isListening: Bool { state == .listening }
@@ -60,15 +72,19 @@ final class VoiceCapture {
     private var elapsed: TimeInterval { Date().timeIntervalSince(startedAt) }
 
     /// Ask for the microphone (and speech) if needed, then record and transcribe.
-    /// Speech permission is optional: without it the audio is still saved and typing fills in.
+    /// Speech is checked before recording: when words can't come out (permission denied, no on-device
+    /// model) the take doesn't start (`.speechOff`, `.noSpeechModel`) and the dock offers typing, unless
+    /// `keepsAudioWithoutWords` (a Today note), which records and is saved as audio without words.
     /// Returns false (and does nothing) when a take is already starting or running.
     @discardableResult
     /// - pause: the quiet that ends the take once words have landed (`SilenceDetector.reflectionPause` for
     ///   the evening, the short-answer pause otherwise).
     func start(recorder: AudioRecorder, transcriber: SpeechTranscriber,
-               pause: TimeInterval = SilenceDetector.answerPause) async throws -> Bool {
+               pause: TimeInterval = SilenceDetector.answerPause,
+               keepsAudioWithoutWords: Bool = false) async throws -> Bool {
         guard state == .idle else { return false }
         state = .starting
+        endNotice = nil
         generation += 1
         let mine = generation
         /// Still this start's turn (no stop or newer start came in during an await).
@@ -85,16 +101,22 @@ final class VoiceCapture {
         var speech = transcriber.permission
         if speech == .notDetermined { speech = await transcriber.requestPermission() }
         guard current else { return false }
+        let words = VoiceRules.speechStatus(permission: speech, hasOnDeviceModel: transcriber.canTranscribeOnDevice)
+        if let problem = VoiceRules.startProblem(microphone: mic, speech: words, storageFull: false,
+                                                 keepsAudioWithoutWords: keepsAudioWithoutWords) {
+            state = .idle
+            throw problem
+        }
 
         settled = ""
         pending = ""
         levels = []
-        silence = SilenceDetector(silence: pause)
+        silence = SilenceDetector(silence: pause, maxDuration: maxDuration)
         startedAt = Date()
         self.recorder = recorder
 
         // Subscribe to words before the first buffer arrives.
-        if speech == .granted {
+        if words == .available {
             let stream = transcriber.live()
             transcriptTask = Task { [weak self] in
                 do {
@@ -107,6 +129,10 @@ final class VoiceCapture {
             }
         }
 
+        // The start cue: before the microphone opens (iOS mutes haptics while recording, and a spoken
+        // "Listening" would be picked up by the live microphone).
+        if Feedback.enabled { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+
         do {
             try await recorder.start()
         } catch {
@@ -115,11 +141,8 @@ final class VoiceCapture {
             transcriptTask = nil
             self.recorder = nil
             state = .idle
-            switch error as? RecorderError {
-            case .permissionDenied?: throw StartError.microphoneOff
-            case .storageFull?: throw StartError.storageFull
-            default: throw StartError.unavailable
-            }
+            // Denied → I1, full → I4, anything else (a call holds the microphone) → "Try again".
+            throw VoiceRules.problem(forStartError: error)
         }
 
         guard current else {
@@ -133,7 +156,6 @@ final class VoiceCapture {
             return false
         }
         state = .listening
-        Feedback.announce("Listening")
 
         let levelStream = recorder.levels()
         levelTask = Task { [weak self] in
@@ -141,15 +163,18 @@ final class VoiceCapture {
                 self?.feed(level)
             }
             // The level stream only ends on its own when the recorder ended the take (a phone call, the
-            // headset unplugged). Save what was said, exactly as after a pause.
+            // headset unplugged). Save what was said, exactly as after a pause, and say why it stopped.
             guard !Task.isCancelled, let self, self.state == .listening else { return }
+            self.endNotice = .interrupted
             self.onSilence?()
         }
         watchTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 250_000_000)
                 guard let self, self.state == .listening else { return }
-                if self.silence.shouldStop(at: self.elapsed, hasWords: !self.text.isEmpty) {
+                if let reason = self.silence.stopReason(at: self.elapsed, hasWords: !self.text.isEmpty) {
+                    // The 5-minute cap is the only stop the user didn't cause: say so.
+                    if reason == .timeLimit { self.endNotice = .timeLimit }
                     self.onSilence?()
                     return
                 }
@@ -193,6 +218,27 @@ final class VoiceCapture {
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
         state = .idle
         return Take(recording: recording, transcript: words, transcriptionFailed: words.isEmpty)
+    }
+
+    /// The system ended the take from outside the recorder (Compass left the screen): save what was said
+    /// through `onSilence`, as after a pause, and say why. A take still starting is cancelled (nothing
+    /// was recorded yet).
+    func systemEnded(_ reason: TakeEnd) {
+        switch state {
+        case .listening:
+            endNotice = reason
+            if let onSilence {
+                onSilence()
+            } else {
+                // No screen is waiting to save (every listening screen sets `onSilence`): at least close the
+                // microphone, so it never stays open in the background.
+                Task { _ = await stop() }
+            }
+        case .starting:
+            Task { _ = await stop() }
+        case .idle, .stopping:
+            break
+        }
     }
 
     /// Stop and throw the audio away (leaving a flow without keeping anything).

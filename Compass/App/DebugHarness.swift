@@ -46,6 +46,8 @@ enum LaunchHarness {
         case .longReflection?: f.snapshot = Fixtures.withLongReflection(f.snapshot, on: f.selectedDay ?? f.todayKey)
         case .nothingSaid?: f.transcript = nil
         case .lookBack?: f.now = Fixtures.date(Fixtures.todayKey, 21, 10)
+        case .speechOff?: f.conditions.speech = .denied
+        case .speechUnsupported?: f.conditions.speechOnDevice = false
         default: break
         }
         applyText(launch.variant, to: &f)
@@ -55,7 +57,8 @@ enum LaunchHarness {
             clock: { fixedNow }, moveClock: nil,
             store: InMemoryStore(f.snapshot),
             recorder: FakeAudioRecorder(permission: f.conditions.microphone, storageFull: f.conditions.storageFull),
-            transcriber: FakeSpeechTranscriber(permission: f.conditions.speech, fails: f.conditions.transcriptionFails),
+            transcriber: FakeSpeechTranscriber(permission: f.conditions.speech, fails: f.conditions.transcriptionFails,
+                                               hasOnDeviceModel: f.conditions.speechOnDevice),
             cloud: FakeCloudAssist(isEnabled: f.snapshot.settings.cloudAssist, isOnline: f.conditions.online),
             path: [id])
     }
@@ -85,6 +88,12 @@ enum LaunchHarness {
     /// After the model is built: the parts of a `-variant` that live in session state.
     static func prepare(_ model: AppModel) {
         switch model.launch.variant {
+        case .micUnavailable?:
+            model.morningSession.micProblem = .unavailable
+        case .takeEnded?:
+            model.voice.endNotice = .interrupted
+        case .timeLimit?:
+            model.voice.endNotice = .timeLimit
         case .restoreChoice?:
             model.restoreRouting.foundSummary = BackupSummary(snapshot: Fixtures.restorableSnapshot)
             model.restoreRouting.choosing = true

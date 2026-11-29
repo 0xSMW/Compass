@@ -4,6 +4,8 @@ import Foundation
 public struct SystemConditions: Hashable, Sendable {
     public var microphone: PermissionState
     public var speech: PermissionState
+    /// An on-device speech model exists for the user's language (`SpeechTranscriber.canTranscribeOnDevice`).
+    public var speechOnDevice: Bool
     public var notifications: PermissionState
     public var storageFull: Bool
     public var online: Bool
@@ -21,10 +23,12 @@ public struct SystemConditions: Hashable, Sendable {
         online: Bool = true,
         transcriptionFails: Bool = false,
         previousTimeZoneID: String? = nil,
-        iCloudBackupAvailable: Bool = true
+        iCloudBackupAvailable: Bool = true,
+        speechOnDevice: Bool = true
     ) {
         self.microphone = microphone
         self.speech = speech
+        self.speechOnDevice = speechOnDevice
         self.notifications = notifications
         self.storageFull = storageFull
         self.online = online
@@ -34,6 +38,11 @@ public struct SystemConditions: Hashable, Sendable {
     }
 
     public static let normal = SystemConditions()
+
+    /// Speech to text as these conditions see it (`VoiceRules.speechStatus`).
+    public var speechStatus: SpeechStatus {
+        VoiceRules.speechStatus(permission: speech, hasOnDeviceModel: speechOnDevice)
+    }
 }
 
 /// Everything a screen needs to render its board state: clock, data, conditions.

@@ -47,6 +47,7 @@ struct RootView: View {
             #endif
         }
         .animation(Motion.animation(Motion.turnTaking, reduced: reduced), value: model.current)
+        .voiceSession() // idle timer, background end, take-ended notice (Services/Voice/VoiceSession.swift)
         .environment(\.motionReduced, reduced)
         .environment(\.timeLocale, model.calendar.locale ?? .autoupdatingCurrent)
         .transformEnvironment(\.dynamicTypeSize) { size in

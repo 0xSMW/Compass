@@ -69,6 +69,9 @@ public enum TranscriberError: Error, Equatable, Sendable {
 public protocol SpeechTranscriber: AnyObject, Sendable {
     var permission: PermissionState { get }
     func requestPermission() async -> PermissionState
+    /// An on-device recogniser exists for the user's language. False: words can't come out of a take
+    /// (`SpeechStatus.noOnDeviceModel`), so the rituals offer typing instead of recording.
+    var canTranscribeOnDevice: Bool { get }
     /// Live updates while the user speaks.
     func live() -> AsyncThrowingStream<TranscriptUpdate, Error>
     /// Transcribe a saved recording (retry path, D6/D6b).

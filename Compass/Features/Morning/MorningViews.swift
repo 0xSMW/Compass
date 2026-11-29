@@ -25,7 +25,9 @@ struct MorningCenterView: View {
             .scrollingRegion(.focalTop)
 
             if let problem = ritualMicProblem(model, session.micProblem) {
-                TypeInsteadDock(reason: problem) { model.openMorningTyping(.intention) }
+                TypeInsteadDock(reason: problem, onRetry: { model.startMorningListening(.intention) }) {
+                    model.openMorningTyping(.intention)
+                }
             } else {
                 VoiceDock(
                     micMode: .breathing,
@@ -132,9 +134,12 @@ struct MorningPlanView: View {
             }
             .region(.focal)
 
-            if let problem = session.micProblem {
+            if let problem = ritualMicProblem(model, session.micProblem) {
+                // A busy microphone: the mic below tries again. Anything that blocks recording makes the
+                // mic open typing.
                 Notice(icon: problem == .storageFull ? .disk : .micoff,
-                       text: problem == .storageFull ? "Your iPhone is full, so audio can’t be saved." : "The microphone is off for Compass.")
+                       text: problem == .storageFull ? "Your iPhone is full, so audio can’t be saved." : problem.noticeText,
+                       centred: problem == .microphoneOff || problem == .unavailable)
                     .region(.growsUp(bottom: 660))
             }
 
@@ -144,7 +149,7 @@ struct MorningPlanView: View {
                 }
                 .disabled(idea == nil)
                 CircleButton(.mic, label: "Say my own step", style: .ink) {
-                    if session.micProblem != nil || model.recorder.permission == .denied {
+                    if ritualMicProblem(model, session.micProblem)?.blocksRecording == true {
                         model.openMorningTyping(.step)
                     } else {
                         model.startMorningListening(.step)
@@ -196,7 +201,9 @@ struct MorningNameStepView: View {
                 .region(.focal)
 
             if let problem = ritualMicProblem(model, session.micProblem) {
-                TypeInsteadDock(reason: problem) { model.openMorningTyping(.step) }
+                TypeInsteadDock(reason: problem, onRetry: { model.startMorningListening(.step) }) {
+                    model.openMorningTyping(.step)
+                }
             } else {
                 VoiceDock(
                     micMode: .rings,
@@ -351,7 +358,10 @@ struct MorningWhyView: View {
             .region(.focal)
 
             if let problem = ritualMicProblem(model, session.micProblem) {
-                TypeInsteadDock(reason: problem) { model.openMorningTyping(.why) }
+                TypeInsteadDock(reason: problem, onRetry: { model.startMorningListening(.why) }) {
+                    model.openMorningTyping(.why)
+                }
+
             } else {
                 VoiceDock(
                     micMode: .rings,
