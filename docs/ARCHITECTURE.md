@@ -410,7 +410,8 @@ synchronous.
 - Launch args: `-screen <ID>` loads the fixture into `AppModel` (in-memory store, fake services, fixed
   clock) and shows that screen; `-ax5` forces Dynamic Type AX5 (automatic for A8, B8, C11, C11b, D7, D8,
   E6); `-uitest` forces reduced motion; `-variant restore-choice|reminders-off|update-required|icloud-off|
-  exporting|export-failed` (with `-screen A1`/`H1`/`A1`/`A7`/`H1`/`H1`) draws a state no board shows, for
+  exporting|export-failed` (with `-screen A1`/`H1`/`A1`/`A7`/`H1`/`H1`), `long-reflection` (D5, E2),
+  `nothing-said` (D3) or `look-back` (C3) draws a state no board shows, for
   the screenshot extras. Without `-screen`, the app loads the JSON store
   and opens on `ScreenID.entry(for: model.phase, today:)`.
 - The harness is **Debug only**: `LaunchOptions.parse()` returns the defaults in Release, and
@@ -428,7 +429,13 @@ synchronous.
   and at each boundary (noon, the evening time, midnight; `SystemServices` arms the timer), a morning,
   Today, evening or return root is replaced by the new entry screen when `DayEngine.clockMoved` says the
   day or its part moved on. It waits while something is said or typed; an evening answer saves to the
-  day the evening opened on (`EveningSession.dayKey`).
+  day the evening opened on (`EveningSession.dayKey`). A saved evening (D5, D6, D6b) left open past
+  midnight stays until the user closes it or leaves the app (`EveningEntry.holdsSavedEvening`); Close
+  after midnight opens the new day's screen.
+- Closing the evening question puts it off, not away (`EveningEntry`, `model.eveningClosedOn`): Today
+  shows, with a "Look back" notice above the latest note, and anything that lands on the entry screen
+  meanwhile (adding a step from Today, a merge) lands on Today. Going to the background ends the put-off,
+  so the question shows again on return; a tapped reminder or the notice opens it at once.
 - Session state is owned by `AppModel`, one per model (so tests never share it): `model.voice`
   (`VoiceCapture`), `model.morningSession`, `model.eveningSession`, `model.onboardingDraft`,
   `model.restoreRouting`, `model.historySelection`, `model.system` (`SystemServices`). Only stateless or
@@ -436,6 +443,16 @@ synchronous.
   `KeyboardFrame`), each with a comment saying why.
 - A sync merge that changes today's phase (`DayEngine.sameStage`) and a tapped reminder judge the screen
   like the clock (`refreshEntryAfterMerge`, `openFromReminder`); mid-answer they wait (`pendingEntryMove`).
+  Mid-answer includes typed text outside Today and the rituals: E4 and A2–A5 by screen
+  (`EveningEntry.holdsTypedText`), G1's goal or part field and a History note sheet by
+  `model.holdTypedText(_:for:)`.
+- Evening reflections (`ReflectionRules`, `EveningFlow.swift`): a take stops on a 6 s pause
+  (`SilenceDetector.reflectionPause`; short answers keep 2.5 s). With no summary the title is the words when
+  they fit 60 characters, else their opening (`headline(from:)`), and the full words take the Transcript
+  slot; D5 and E2 cap the title at 3 lines (5 at AX). "Record again" keeps the saved reflection and its
+  audio until the new take is saved with words; Close or an empty take keeps the old one
+  (`ReflectionRules.settle`). Before anything is said, D3/D4 offer "Back" to the question (Done's
+  completion of the step is undone).
 - Notes: a voice note takes its recording's id (`<note id>.m4a`, `NoteRules`); Today's notes row, the
   notes list and E2 open `NoteDetailSheet` (plays, Edit note, Delete note).
 

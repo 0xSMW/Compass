@@ -26,7 +26,9 @@ struct HistoryDayView: View {
                     .frame(minHeight: ax ? 0 : 72, alignment: .top)
 
                 VStack(alignment: .leading, spacing: 0) {
+                    // A title, never a whole transcript (the transcript scrolls below).
                     CompassText(summaryText(day), style: .title)
+                        .lineLimit(ax ? 5 : 3)
                         .accessibilityAddTraits(.isHeader)
                     if let part = model.snapshot.goal?.part(reflection?.partID ?? day?.step?.partID)
                         ?? model.snapshot.pastGoals.lazy.compactMap({ $0.part(reflection?.partID ?? day?.step?.partID) }).first {
@@ -35,13 +37,17 @@ struct HistoryDayView: View {
                              accessibilityLabel: "Counts toward \(part.title)")
                             .padding(.top, Space.s)
                     }
-                    // The transcript takes whatever is left above 648 and fades out; it never pushes
-                    // past the player (overlay content doesn't size the slot).
-                    Color.clear
-                        .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
-                        .overlay(alignment: .topLeading) { transcriptAndNotes(day) }
-                        .clipped()
-                        .padding(.top, Space.m)
+                    // The transcript and notes take whatever is left above 648, scroll inside it and fade
+                    // out at the bottom; they never push past the player.
+                    ScrollView {
+                        transcriptAndNotes(day)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.bottom, Space.l)
+                    }
+                    .scrollIndicators(.hidden)
+                    .scrollBounceBehavior(.basedOnSize)
+                    .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+                    .padding(.top, Space.m)
                         .mask(LinearGradient(stops: [.init(color: .black, location: ax ? 0.6 : 0.75), .init(color: .clear, location: 1)],
                                              startPoint: .top, endPoint: .bottom))
                 }
@@ -84,7 +90,12 @@ struct HistoryDayView: View {
                 .transition(.opacity)
             }
         }
-        .onDisappear { playback.stop() }
+        .onDisappear {
+            playback.stop()
+            model.holdTypedText(false, for: "history-note")
+        }
+        // A note sheet open here holds its words against a tapped reminder (AppModel+Clock.swift).
+        .onChange(of: openNoteID) { _, id in model.holdTypedText(id != nil, for: "history-note") }
     }
 
     private func openNote(_ day: Day?) -> Note? {
@@ -93,11 +104,7 @@ struct HistoryDayView: View {
     }
 
     private func summaryText(_ day: Day?) -> String {
-        if let r = day?.reflection {
-            let s = r.displayText
-            if !s.isEmpty { return s }
-            return r.summaryState == .waitingForNetwork ? "Saved as audio." : "Saved."
-        }
+        if let r = day?.reflection { return ReflectionRules.dayTitle(for: r) }
         if let step = day?.step { return step.title }
         return day?.notes.last?.text ?? "Nothing saved this day."
     }
@@ -105,7 +112,7 @@ struct HistoryDayView: View {
     @ViewBuilder
     private func transcriptAndNotes(_ day: Day?) -> some View {
         VStack(alignment: .leading, spacing: Space.s) {
-            if let r = day?.reflection, !r.transcript.isEmpty, r.transcript != r.displayText {
+            if let r = day?.reflection, !r.transcript.isEmpty, r.transcript != ReflectionRules.dayTitle(for: r) {
                 CompassText(r.transcript, color: .ink2)
             }
             if let notes = day?.notes, !notes.isEmpty {
@@ -179,7 +186,7 @@ struct HistoryEditDayView: View {
     var body: some View {
         let key = model.historySelectedDay
         let weekday = HistoryFormat.weekday(key, calendar: model.calendar)
-        let parts = model.goal?.activeParts ?? []
+        let parts = partsGoal?.activeParts ?? []
 
         FlowScreen {
             SubjectLine(text: HistoryFormat.dayTitle(key, calendar: model.calendar))
@@ -242,8 +249,14 @@ struct HistoryEditDayView: View {
         }
     }
 
+    /// The goal this day counted toward (a past goal's day offers that goal's parts).
+    private var partsGoal: Goal? {
+        HistoryDayRules.partsGoal(for: model.snapshot.day(model.historySelectedDay), showing: model.historyGoal,
+                                  current: model.goal, past: model.snapshot.pastGoals)
+    }
+
     private var partRow: some View {
-        let part = model.goal?.part(partID)
+        let part = partsGoal?.part(partID)
         return Button { level = .part } label: {
             HStack(spacing: Space.s) {
                 CompassText("Counts toward").lineLimit(1)

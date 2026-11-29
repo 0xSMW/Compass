@@ -91,4 +91,10 @@ enum ScreenVariant: String, Equatable {
     case exporting = "exporting"
     /// H1 after an export failed (the line under the list).
     case exportFailed = "export-failed"
+    /// D5 / E2 with a 120-word reflection and no summary (no cloud help): a short title, the rest scrolls.
+    case longReflection = "long-reflection"
+    /// D3 listening before anything is said: "Back" to the question beside Close.
+    case nothingSaid = "nothing-said"
+    /// C3 at 21:10 after the evening question was closed: Today's "Look back" notice.
+    case lookBack = "look-back"
 }

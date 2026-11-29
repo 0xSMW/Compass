@@ -135,6 +135,9 @@ struct YourGoalView: View {
             model.markGoalAchieved()
             model.go(.g2)
         }
+        // The goal's words or a part's name being typed hold off a tapped reminder (AppModel+Clock.swift).
+        .onChange(of: editingGoal || partSheet != nil) { _, typing in model.holdTypedText(typing, for: "goal") }
+        .onDisappear { model.holdTypedText(false, for: "goal") }
     }
 
     private func openPart(_ sheet: PartSheet) {

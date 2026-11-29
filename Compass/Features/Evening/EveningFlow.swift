@@ -24,9 +24,16 @@ final class EveningSession {
     /// The day this evening belongs to, fixed when its first screen appears. An answer finished after
     /// midnight still saves to that day, and the saved screen keeps showing it.
     var dayKey: DayKey?
+    /// "Record again" on D5: the saved reflection stays until the new take is saved with words
+    /// (`ReflectionRules.settle`).
+    var redoing = false
+    /// Done on D1 completed the step; Back to the question undoes it.
+    var completedStep = false
 
     func reset() {
         dayKey = nil
+        redoing = false
+        completedStep = false
         kind = nil
         outcome = nil
         typing = false
@@ -75,6 +82,7 @@ extension AppModel {
         if outcome == .moved, kind == .stepOpen, eveningDay?.step?.isDone == false {
             let now = self.now
             updateDay(day) { $0.step?.completedAt = now }
+            session.completedStep = true
         }
         if prefersTyping {
             session.typing = true
@@ -109,7 +117,9 @@ extension AppModel {
         let target = eveningReflectScreen
         Task {
             do {
-                guard try await voice.start(recorder: recorder, transcriber: transcriber) else { return }
+                // A reflection is told, not named: a thinking pause doesn't end it.
+                guard try await voice.start(recorder: recorder, transcriber: transcriber,
+                                            pause: SilenceDetector.reflectionPause) else { return }
             } catch let problem as VoiceCapture.StartError {
                 session.micProblem = problem
             } catch {
@@ -153,10 +163,12 @@ extension AppModel {
         Task { await refreshReflection() }
     }
 
-    func saveEveningTake(transcript: String, recording: Recording?, transcriptionFailed: Bool) {
+    /// Settle a take (`ReflectionRules.settle`): a first answer is saved as it is; a redo replaces the saved
+    /// reflection only when it is saved with words, and Close (`end: .closed`) or an empty redo keeps the old one.
+    func saveEveningTake(transcript: String, recording: Recording?, transcriptionFailed: Bool, end: ReflectionTakeEnd = .saved) {
         let session = eveningSession
         let old = eveningDay?.reflection
-        let reflection = ReflectionRules.draft(
+        let take = ReflectionRules.draft(
             outcome: session.outcome ?? old?.outcome ?? .moved,
             transcript: transcript,
             recording: recording,
@@ -164,11 +176,17 @@ extension AppModel {
             partID: old?.partID ?? eveningDay?.step?.partID,
             now: now
         )
-        if let oldFile = old?.audioFileName, oldFile != reflection.audioFileName {
+        let result = ReflectionRules.settle(take: take, previous: old, redoing: session.redoing, end: end)
+        session.redoing = false
+        if !result.deleteAudio.isEmpty {
             VoicePlayback.shared.stop()
-            VoiceStorage.shared.delete(oldFile)
+            result.deleteAudio.forEach { VoiceStorage.shared.delete($0) }
         }
-        updateDay(eveningDayKey) { $0.reflection = reflection }
+        guard !result.keptPrevious else {
+            if end == .saved { Feedback.announce("Nothing new was said. The earlier reflection is kept.") }
+            return
+        }
+        updateDay(eveningDayKey) { $0.reflection = result.reflection }
         Feedback.announce("Saved")
     }
 
@@ -219,7 +237,8 @@ extension AppModel {
         eveningSession.editingSummary = false
     }
 
-    /// Redo on the player: the same question again; the new memo replaces the old one.
+    /// Redo on the player: the same question again. The saved reflection and its audio stay until the new
+    /// take is saved with words; Close or an empty take keeps them (`ReflectionRules.settle`).
     func recordReflectionAgain() {
         let session = eveningSession
         let day = eveningDayKey
@@ -229,21 +248,50 @@ extension AppModel {
         session.dayKey = day
         session.kind = kind
         session.outcome = outcome
+        session.redoing = eveningDay?.reflection != nil
+        VoicePlayback.shared.stop()
         startEveningListening()
     }
 
-    /// Close on D3/D4: "Close and keep what was said".
+    /// Back on D3/D4 before anything is said: the question again (D1, D2, D2b), with nothing kept. Done's
+    /// completion of the step is undone; a redo goes back to the saved reflection (D5).
+    func backToEveningQuestion() {
+        let session = eveningSession
+        Task {
+            if voice.isBusy { await voice.discard() }
+            if let recording = session.pendingRecording { VoiceStorage.shared.delete(recording.fileName) }
+            let day = eveningDayKey
+            let kind = session.kind ?? (eveningDay?.step == nil ? .noStep : .stepOpen)
+            let wasRedo = session.redoing
+            if session.completedStep { updateDay(day) { $0.step?.completedAt = nil } }
+            session.reset()
+            session.dayKey = day
+            if wasRedo, eveningDay?.reflection != nil {
+                session.kind = kind
+                replace(with: .d5)
+                return
+            }
+            switch kind {
+            case .stepOpen: replace(with: .d1)
+            case .noStep: replace(with: .d2)
+            case .doneEarlier: replace(with: .d2b)
+            }
+        }
+    }
+
+    /// Close on D3/D4: "Close and keep what was said". Closing a redo keeps the saved reflection.
     func closeEveningKeeping() {
         let session = eveningSession
         Task {
             if voice.isBusy {
                 let take = await voice.stop()
-                saveEveningTake(transcript: take.transcript, recording: take.recording, transcriptionFailed: take.transcriptionFailed)
+                saveEveningTake(transcript: take.transcript, recording: take.recording,
+                                transcriptionFailed: take.transcriptionFailed, end: .closed)
                 Task { await refreshReflection() }
             } else if session.typing, !session.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                saveEveningTake(transcript: session.draft, recording: session.pendingRecording, transcriptionFailed: false)
+                saveEveningTake(transcript: session.draft, recording: session.pendingRecording, transcriptionFailed: false, end: .closed)
             } else if let recording = session.pendingRecording {
-                saveEveningTake(transcript: "", recording: recording, transcriptionFailed: true)
+                saveEveningTake(transcript: "", recording: recording, transcriptionFailed: true, end: .closed)
             } else if session.outcome != nil, eveningDay?.reflection == nil {
                 // The answer itself (Done / Not today) is kept even with nothing said.
                 saveEveningTake(transcript: "", recording: nil, transcriptionFailed: false)

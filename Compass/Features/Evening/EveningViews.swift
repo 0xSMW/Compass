@@ -85,10 +85,21 @@ struct EveningReflectView: View {
         return model.fixture != nil && !session.typing ? ritualMicProblem(model, nil) : nil
     }
 
+    /// Nothing said or typed yet: a wrong Done / Not today (or a stray redo) can go back to the question.
+    private var saidNothing: Bool {
+        if session.pendingRecording != nil { return false }
+        if session.typing { return session.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        if showsFixture { return (model.fixture?.transcript?.text ?? "").isEmpty }
+        return capture.text.isEmpty
+    }
+
     var body: some View {
         let subject = model.eveningSubject(kind: kind)
         FlowScreen {
-            NavBar(leading: .close("Close and keep what was said") { model.closeEveningKeeping() }, scalesText: true).region(.nav)
+            NavBar(leading: .close("Close and keep what was said") { model.closeEveningKeeping() },
+                   trailing: saidNothing ? NavItem(content: .text("Back"), label: "Back to the question", quiet: true,
+                                                   action: { model.backToEveningQuestion() }) : nil,
+                   scalesText: true).region(.nav)
 
             SubjectLine(icon: subject.icon, text: subject.text).region(.subject)
 
@@ -195,7 +206,9 @@ struct EveningSavedView: View {
             }
         }
         .partPickerSheet(isPresented: $pickingPart, parts: model.goal?.activeParts ?? [],
-                         selected: model.today?.reflection?.partID) { model.setReflectionPart($0) }
+                         selected: model.eveningDay?.reflection?.partID) { model.setReflectionPart($0) }
+        // Kept past midnight until the user leaves it or the app (`EveningEntry.holdsSavedEvening`).
+        .onAppear { if model.fixture == nil { model.savedEveningReleased = false } }
         .task {
             guard model.fixture == nil, !session.working, let r = model.eveningDay?.reflection,
                   ReflectionRules.needsSummary(r) else { return }
@@ -209,7 +222,9 @@ struct EveningSavedView: View {
         let showsTranscript = ReflectionRules.showsTranscript(r)
         let open = expanded && showsTranscript
         VStack(alignment: .leading, spacing: 0) {
+            // A title, never the whole transcript: three lines (five at AX), the board's budget.
             CompassText(title, style: .title)
+                .lineLimit(dts.isAccessibilitySize ? 5 : 3)
                 .id(title)
                 .transition(.opacity)
                 .animation(Motion.animation(Motion.turnTaking, reduced: reduced), value: title)
@@ -284,7 +299,7 @@ struct EveningSavedView: View {
     }
 
     private func startEditing(_ r: Reflection) {
-        summaryDraft = r.summary ?? r.transcript
+        summaryDraft = ReflectionRules.summaryDraft(for: r)
         session.editingSummary = true
         DispatchQueue.main.async { focused = true }
     }
@@ -323,6 +338,17 @@ struct PenButton: View {
 
     var body: some View {
         IconButton(.pen, label: "Edit summary", iconSize: dts.isAccessibilitySize ? IconSize.s : IconSize.xs, action: action)
+    }
+}
+
+/// Today after the evening question was closed (`EveningEntry`): one line in the notes row, above the
+/// latest note, that opens the question again. Same `.notice` as D6's inline row.
+struct LookBackNotice: View {
+    let onOpen: () -> Void
+
+    var body: some View {
+        Notice(icon: .moon, text: "Tonight’s question is still open.",
+               actions: [NoticeAction(title: "Look back", label: "Look back on today", action: onOpen)], layout: .inline)
     }
 }
 

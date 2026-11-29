@@ -63,7 +63,10 @@ final class VoiceCapture {
     /// Speech permission is optional: without it the audio is still saved and typing fills in.
     /// Returns false (and does nothing) when a take is already starting or running.
     @discardableResult
-    func start(recorder: AudioRecorder, transcriber: SpeechTranscriber) async throws -> Bool {
+    /// - pause: the quiet that ends the take once words have landed (`SilenceDetector.reflectionPause` for
+    ///   the evening, the short-answer pause otherwise).
+    func start(recorder: AudioRecorder, transcriber: SpeechTranscriber,
+               pause: TimeInterval = SilenceDetector.answerPause) async throws -> Bool {
         guard state == .idle else { return false }
         state = .starting
         generation += 1
@@ -86,7 +89,7 @@ final class VoiceCapture {
         settled = ""
         pending = ""
         levels = []
-        silence = SilenceDetector()
+        silence = SilenceDetector(silence: pause)
         startedAt = Date()
         self.recorder = recorder
 

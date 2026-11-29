@@ -67,7 +67,11 @@ struct TodayView: View {
             ) {
                 header(today)
             } notes: {
-                if !isTyping && !isSheetUp { notesRow(today) }
+                if !isTyping && !isSheetUp {
+                    // Tonight's question was closed: the way back to it (EveningViews.swift).
+                    if model.offersLookBack && mode != .recording { LookBackNotice { model.openLookBack() } }
+                    notesRow(today)
+                }
             } card: {
                 if !isTyping { card(today) }
             } dock: {

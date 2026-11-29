@@ -42,6 +42,12 @@ enum LaunchHarness {
             f.conditions.notifications = .denied
             f.snapshot.settings.notificationsEnabled = false
         }
+        switch launch.variant {
+        case .longReflection?: f.snapshot = Fixtures.withLongReflection(f.snapshot, on: f.selectedDay ?? f.todayKey)
+        case .nothingSaid?: f.transcript = nil
+        case .lookBack?: f.now = Fixtures.date(Fixtures.todayKey, 21, 10)
+        default: break
+        }
         let fixedNow = f.now
         return HarnessSetup(
             fixture: f, snapshot: f.snapshot, conditions: f.conditions, calendar: f.calendar,
@@ -68,6 +74,7 @@ enum LaunchHarness {
         case .remindersOff?, .iCloudOff?, nil:
             break
         }
+        if model.launch.variant == .lookBack { model.eveningClosedOn = model.todayKey }
     }
 }
 

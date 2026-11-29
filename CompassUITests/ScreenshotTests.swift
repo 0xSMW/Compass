@@ -93,6 +93,11 @@ final class ScreenshotTests: XCTestCase {
             (.a7, "icloud-off", "A7-icloud-off", ["label CONTAINS 'History stays on this'", "label == 'Start'"]),
             (.h1, "exporting", "H1-exporting", ["identifier == 'settings-export'"]),
             (.h1, "export-failed", "H1-export-failed", ["identifier == 'settings-export-failed'"]),
+            // A reflection with no summary: a short title, the chip, pen and Transcript row on screen.
+            (.d5, "long-reflection", "D5-long-reflection", ["label == 'Edit summary'", "label == 'Transcript'"]),
+            (.e2, "long-reflection", "E2-long-reflection", ["label BEGINSWITH 'Counts toward'", "label == 'Edit'"]),
+            (.d3, "nothing-said", "D3-nothing-said", ["label == 'Back to the question'", "label == 'Stop and save'"]),
+            (.c3, "look-back", "C3-look-back", ["label == 'Look back on today'"]),
         ]
         for (id, variant, name, controls) in extras {
             for ax5 in [false, true] {

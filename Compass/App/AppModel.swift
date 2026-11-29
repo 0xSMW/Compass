@@ -48,6 +48,13 @@ final class AppModel {
     @ObservationIgnored var isComposing = false
     /// A merge's or a tapped reminder's move that waits for the answer in progress (AppModel+Clock.swift).
     @ObservationIgnored var pendingEntryMove: PendingEntryMove?
+    /// The day the evening question was closed for (`EveningEntry`): Today shows until the app is left
+    /// and opened again, or the look-back is opened from Today. Observed: Today's notice reads it.
+    var eveningClosedOn: DayKey?
+    /// A saved evening left open past midnight stays until the user leaves it or the app (AppModel+Clock.swift).
+    @ObservationIgnored var savedEveningReleased = false
+    /// Screens holding typed text that a tapped reminder must not drop (G1's goal field, a History note sheet).
+    @ObservationIgnored var typedTextHolders: Set<String> = []
 
     // MARK: Session state (owned here, one per model, so tests never share it)
 
@@ -187,8 +194,10 @@ final class AppModel {
     var history: HistoryBuilder { HistoryBuilder(calendar: calendar) }
 
     /// Where the live app opens for the current phase (Center before noon, a step in the
-    /// afternoon, "What did you do today?" after 21:00).
-    var entryScreen: ScreenID { ScreenID.entry(for: phase, today: today) }
+    /// afternoon, "What did you do today?" after 21:00). An evening closed tonight shows Today instead.
+    var entryScreen: ScreenID {
+        EveningEntry.entry(for: phase, today: today, todayKey: todayKey, closedOn: eveningClosedOn)
+    }
 
     var current: ScreenID { path.last ?? entryScreen }
     var canGoBack: Bool { path.count > 1 }
@@ -212,9 +221,16 @@ final class AppModel {
     func reset(to id: ScreenID) { path = [id] }
 
     /// Close (top-left) on a morning or evening screen: leave the ritual for Today.
+    /// An evening closed before it was answered is put off, not dropped (`EveningEntry`): it comes back when
+    /// the app is opened again, and Today offers it meanwhile.
     func closeRitual() {
         // Only a morning screen skips the morning (an evening closed after midnight leaves the new one open).
         if current.flow == .morning, case .morning = phase, !(today?.morningHandled ?? false) { skipMorning() }
+        if current.flow == .evening {
+            if let day = EveningEntry.closing(phase: phase, today: todayKey) { eveningClosedOn = day }
+            // Closed after midnight: the new day's own screen (the clock's move waited for this).
+            if case .morning = phase { reset(to: entryScreen); return }
+        }
         reset(to: ScreenID.entry(for: .today, today: today))
     }
 

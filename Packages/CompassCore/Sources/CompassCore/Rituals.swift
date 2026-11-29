@@ -55,8 +55,14 @@ public struct SilenceDetector: Hashable, Sendable {
     /// Share of the gap closed per sample when the level drops below the floor.
     static let fallRate: Float = 0.5
 
+    /// The pause that ends a short answer (goal, intention, step, note, why).
+    public static let answerPause: TimeInterval = 2.5
+    /// The pause that ends an evening reflection. A reflection is told, not named: people stop to think
+    /// between sentences, so a short pause must not end it (the spec only says "stops on silence").
+    public static let reflectionPause: TimeInterval = 6
+
     public init(threshold: Float = 0.12, margin: Float = 0.15, ceiling: Float = 0.8, risePerSecond: Float = 0.05,
-                silence: TimeInterval = 2.5, maxDuration: TimeInterval = 300) {
+                silence: TimeInterval = SilenceDetector.answerPause, maxDuration: TimeInterval = 300) {
         self.threshold = threshold
         self.margin = margin
         self.ceiling = ceiling
@@ -290,18 +296,197 @@ public enum ReflectionRules {
             return "Saved as audio."
         case .ready:
             if let s = r.summary { return s }
-            if !r.transcript.isEmpty { return r.transcript }
+            if !r.transcript.isEmpty { return headline(from: r.transcript) }
             return r.outcome == .moved ? "Done." : "Not today."
         }
     }
 
-    /// The Transcript row shows only when the title is a summary of something longer.
+    /// The Transcript row shows when the title stands for something longer: a summary, or the opening
+    /// of a transcript too long for the title (`headline(from:)`).
     public static func showsTranscript(_ r: Reflection) -> Bool {
-        r.summaryState == .ready && r.summary != nil && !r.transcript.isEmpty
+        guard r.summaryState == .ready, !r.transcript.isEmpty else { return false }
+        if r.summary != nil { return true }
+        return headline(from: r.transcript) != MorningRules.collapse(r.transcript)
+    }
+
+    /// Characters a title may hold: the boards' summaries run to three lines at 34pt in 342pt
+    /// (D5L "Texted Sam. Dinner Friday; plan a Lisbon weekend.", E2), about 18 characters a line.
+    public static let titleBudget = 60
+
+    /// The title for words with no summary (no cloud help, a server error, cloud help off). Words that fit
+    /// the title's budget are the title. Longer words give their opening: as many whole sentences as fit,
+    /// else the first clause, else the first words, the last two ending in "…". The full words go in the
+    /// Transcript slot (`showsTranscript`).
+    public static func headline(from transcript: String) -> String {
+        let text = MorningRules.collapse(transcript)
+        guard text.count > titleBudget else { return text }
+        let all = sentences(in: text)
+
+        var opening = ""
+        for sentence in all {
+            let next = opening.isEmpty ? sentence : opening + " " + sentence
+            guard next.count <= titleBudget else { break }
+            opening = next
+        }
+        if !opening.isEmpty { return opening }
+
+        let first = all.first ?? text
+        if let cut = first.firstIndex(where: { ",;:—–".contains($0) }) {
+            let clause = first[..<cut].trimmingCharacters(in: .whitespaces)
+            if clause.count >= 8, clause.count < titleBudget { return clause + "…" }
+        }
+
+        var words = ""
+        for word in text.split(separator: " ") {
+            let next = words.isEmpty ? String(word) : words + " " + word
+            guard next.count < titleBudget else { break }
+            words = next
+        }
+        if words.isEmpty { words = String(text.prefix(titleBudget - 1)) }
+        while let last = words.last, ",;:—–-".contains(last) { words.removeLast() }
+        return words + "…"
+    }
+
+    /// Splits collapsed text after ".", "!", "?" or "…" followed by a space.
+    static func sentences(in text: String) -> [String] {
+        var out: [String] = []
+        var current = ""
+        var previous: Character?
+        for ch in text {
+            if ch == " ", let p = previous, ".!?…".contains(p) {
+                out.append(current)
+                current = ""
+            } else {
+                current.append(ch)
+            }
+            previous = ch
+        }
+        if !current.isEmpty { out.append(current) }
+        return out
+    }
+
+    /// The summary slot on a past day (E2, E6): the summary, the title made from the words, or a plain
+    /// word for a day saved as audio only.
+    public static func dayTitle(for r: Reflection) -> String {
+        if let s = r.summary, !s.isEmpty { return s }
+        if !r.transcript.isEmpty { return headline(from: r.transcript) }
+        return r.summaryState == .waitingForNetwork ? "Saved as audio." : "Saved."
+    }
+
+    /// What the pen (D5) opens with: the summary, else the title made from the words, never the whole
+    /// transcript at title size.
+    public static func summaryDraft(for r: Reflection) -> String {
+        if let s = r.summary { return s }
+        return r.transcript.isEmpty ? "" : headline(from: r.transcript)
     }
 
     /// Edit (pen) is offered once there is text to edit.
     public static func canEdit(_ r: Reflection) -> Bool { r.summaryState == .ready }
+}
+
+// MARK: - Taking a reflection (D3/D4 → D5), and recording it again
+
+/// How a take ends on D3/D4.
+public enum ReflectionTakeEnd: Hashable, Sendable {
+    /// Stop, a pause, or Save on the typing state.
+    case saved
+    /// Close ("Close and keep what was said"), or Back to the question.
+    case closed
+}
+
+/// What the day keeps once a take ends, and which recordings no longer belong to anything.
+public struct ReflectionTakeResult: Equatable, Sendable {
+    /// The reflection the day holds afterwards.
+    public var reflection: Reflection
+    /// The earlier reflection stays (a redo that said nothing, or was closed).
+    public var keptPrevious: Bool
+    /// Audio files to delete.
+    public var deleteAudio: [String]
+
+    public init(reflection: Reflection, keptPrevious: Bool, deleteAudio: [String]) {
+        self.reflection = reflection
+        self.keptPrevious = keptPrevious
+        self.deleteAudio = deleteAudio
+    }
+}
+
+extension ReflectionRules {
+    /// Settle a take against the reflection already saved for the day.
+    ///
+    /// - A first answer is saved as it is (words, audio only, or nothing said), replacing any earlier one.
+    /// - "Record again" (the redo on D5's player) keeps the saved reflection and its audio until the new
+    ///   take is saved with words. Close, or a take with no words, throws the new take away and keeps the
+    ///   old one.
+    public static func settle(take: Reflection, previous: Reflection?, redoing: Bool, end: ReflectionTakeEnd) -> ReflectionTakeResult {
+        let hasWords = !MorningRules.collapse(take.transcript).isEmpty
+        if redoing, let previous, end == .closed || !hasWords {
+            let drop = take.audioFileName.flatMap { $0 == previous.audioFileName ? nil : $0 }
+            return ReflectionTakeResult(reflection: previous, keptPrevious: true, deleteAudio: drop.map { [$0] } ?? [])
+        }
+        let old = previous?.audioFileName.flatMap { $0 == take.audioFileName ? nil : $0 }
+        return ReflectionTakeResult(reflection: take, keptPrevious: false, deleteAudio: old.map { [$0] } ?? [])
+    }
+}
+
+// MARK: - When the evening shows (closing it, coming back to it)
+
+/// The evening question (D1/D2/D2b) after the user closes it.
+///
+/// Closing it puts it off, not away for the night: Today shows until the user leaves the app and comes
+/// back, or opens the look-back from Today's notice. Anything that would land on the entry screen
+/// meanwhile (adding a step from Today, a merge) lands on Today, not back on the question. A tapped
+/// reminder asks for the evening, so it opens it.
+public enum EveningEntry {
+    /// The day the evening is put off for when an evening screen is closed (nil: nothing to put off,
+    /// because the phase is no longer the evening: it was answered, or the day moved on).
+    public static func closing(phase: DayPhase, today: DayKey) -> DayKey? {
+        if case .evening = phase { return today }
+        return nil
+    }
+
+    /// Tonight's question is open and put off for today.
+    public static func isPutOff(phase: DayPhase, today: DayKey, closedOn: DayKey?) -> Bool {
+        guard case .evening = phase else { return false }
+        return closedOn == today
+    }
+
+    /// The entry screen, with a put-off evening showing Today instead.
+    public static func entry(for phase: DayPhase, today: Day?, todayKey: DayKey, closedOn: DayKey?) -> ScreenID {
+        if isPutOff(phase: phase, today: todayKey, closedOn: closedOn) { return ScreenID.entry(for: .today, today: today) }
+        return ScreenID.entry(for: phase, today: today)
+    }
+
+    /// Today is at the root while tonight's question is open and not put off: show the evening again
+    /// (the app became active after the evening was closed).
+    public static func reopens(phase: DayPhase, root: ScreenID?, today: DayKey, closedOn: DayKey?) -> Bool {
+        guard case .evening = phase, root?.flow == .today else { return false }
+        return closedOn != today
+    }
+
+    /// Today's way back into the look-back while it is put off.
+    public static func offersLookBack(phase: DayPhase, today: DayKey, closedOn: DayKey?) -> Bool {
+        isPutOff(phase: phase, today: today, closedOn: closedOn)
+    }
+
+    /// The saved evening (D5, D6, D6b) stays up past midnight until the user leaves it or the app
+    /// (`released`); the clock's move to the new day waits until then.
+    public static func holdsSavedEvening(current: ScreenID, released: Bool) -> Bool {
+        guard !released else { return false }
+        switch current {
+        case .d5, .d5L, .d6, .d6b, .d8: return true
+        default: return false
+        }
+    }
+
+    /// Screens where typed text would be lost if a tapped reminder replaced the stack: the past-day
+    /// editor (E4) and the goal's own words (A2–A5, a first goal or a new one). Others report it
+    /// themselves (Today, the rituals, G1's goal field, a note sheet in History).
+    public static func holdsTypedText(_ current: ScreenID) -> Bool {
+        switch current {
+        case .e4, .a2, .a3, .a4, .a4b, .a4k, .a5: return true
+        default: return false
+        }
+    }
 }
 
 // MARK: - Fixture copy for the ritual boards
@@ -309,6 +494,23 @@ public enum ReflectionRules {
 extension Fixtures {
     /// D3L live words (morning/evening boards), without the trailing pending word "coming".
     public static let longLiveTranscript = "Texted Sam. Friday is on, his place, and Priya is coming. She’s moving to Lisbon in March, so this might be one of the last easy ones. I want to book a weekend there before she goes, maybe the second week of February, and tell her on Friday. Also, the wine she liked last time was the Douro red, so I should pick some up on the way, and ask Sam if his brother is"
+
+    /// A spoken reflection of 120 words with no summary (the `long-reflection` screenshot extra): with no
+    /// cloud help, D5 and E2 title it and scroll the rest.
+    public static let unsummarisedReflection = "Cooked at Sam’s and it was the first proper evening with everyone in weeks. Priya is moving to Lisbon in March, so we picked a weekend to visit before she goes, probably the second week of February, and I said I would look at flights tomorrow. Sam’s brother came by late and we talked about the studio idea again, which felt less scary out loud than it does in my head. I didn’t look at my phone all night and I want to keep that. Next time I should bring the Douro red she liked, and maybe ask Lena along too, because she keeps saying she never sees anyone outside work anymore. A good night, and worth every minute of it."
+
+    /// `snapshot` with `key`'s reflection holding the long words and no summary.
+    public static func withLongReflection(_ snapshot: CompassSnapshot, on key: DayKey) -> CompassSnapshot {
+        var s = snapshot
+        s.updateDay(key) { day in
+            guard var r = day.reflection else { return }
+            r.transcript = unsummarisedReflection
+            r.summary = nil
+            r.summaryState = .ready
+            day.reflection = r
+        }
+        return s
+    }
 
     /// The suggested step drawn on B3 and B6.
     public static func stepIdea(for id: ScreenID) -> StepIdea? {

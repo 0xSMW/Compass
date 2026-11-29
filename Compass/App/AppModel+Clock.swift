@@ -13,6 +13,9 @@ import CompassCore
 /// Two other events judge the screen the same way: a merge from another device that changes today's
 /// phase (the iPad finished the morning, so the iPhone leaves B1), and a tapped reminder. Both wait
 /// for an answer in progress too (`pendingEntryMove`), and happen once it ends.
+///
+/// The evening question closed tonight is put off (`EveningEntry`, `eveningClosedOn`): Today stays at the
+/// root until the app goes to the background (`leftApp`) and comes back, or Today's notice opens it.
 extension AppModel {
     enum ClockRefresh: Equatable {
         /// Same day, same part of the day (or a screen the clock doesn't own).
@@ -35,12 +38,38 @@ extension AppModel {
     /// never pulled away by the clock.
     private static let dayFlows: Set<Flow> = [.morning, .today, .evening, .lapse]
 
-    /// Something is being said, typed or saved right now.
+    /// Something is being said, typed or saved right now: Today's note or step, a ritual's answer, the
+    /// summary editor, a past day being edited (E4), the goal's words (A2–A5, G1) or a note sheet in History.
     var isMidAnswer: Bool {
         if isComposing || current == .b5 { return true }
         if voice.isBusy { return true }
+        if EveningEntry.holdsTypedText(current) || !typedTextHolders.isEmpty { return true }
         let evening = eveningSession
         return evening.typing || evening.editingSummary || evening.working
+    }
+
+    /// The app went to the background: a closed evening is no longer put off, so an unanswered evening
+    /// shows again when the app is opened (the clock is judged on becoming active), and a saved one left
+    /// open past midnight lets the new day in.
+    func leftApp() {
+        eveningClosedOn = nil
+        savedEveningReleased = true
+    }
+
+    /// Today's "Look back" notice: open tonight's question again.
+    func openLookBack() {
+        eveningClosedOn = nil
+        reset(to: entryScreen)
+    }
+
+    /// Today shows a way back into the look-back while it is put off (`EveningEntry`).
+    var offersLookBack: Bool {
+        EveningEntry.offersLookBack(phase: phase, today: todayKey, closedOn: eveningClosedOn)
+    }
+
+    /// A view holds typed text a tapped reminder must not drop while `holding` (G1, a History note sheet).
+    func holdTypedText(_ holding: Bool, for key: String) {
+        if holding { typedTextHolders.insert(key) } else { typedTextHolders.remove(key) }
     }
 
     private var rootIsDayFlow: Bool {
@@ -59,6 +88,13 @@ extension AppModel {
             return .moved
         }
         let now = self.now
+        // Today at the root while tonight's question is open and no longer put off (the app was left and
+        // opened again after Close): the evening shows again.
+        if EveningEntry.reopens(phase: phase, root: path.first, today: todayKey, closedOn: eveningClosedOn) {
+            guard !isMidAnswer else { return .deferred }
+            performEntryMove(.root)
+            return .moved
+        }
         guard let then = entryCheckedAt else {
             entryCheckedAt = now
             return .unchanged
@@ -67,8 +103,10 @@ extension AppModel {
             entryCheckedAt = now
             return .unchanged
         }
-        // Keep `then`: once the answer is saved, the next look still sees the move.
-        guard !isMidAnswer else { return .deferred }
+        // Keep `then`: once the answer is saved (or the saved evening left), the next look still sees the move.
+        guard !isMidAnswer, !EveningEntry.holdsSavedEvening(current: current, released: savedEveningReleased) else {
+            return .deferred
+        }
         performEntryMove(.root)
         return .moved
     }
@@ -90,6 +128,8 @@ extension AppModel {
     /// said or typed: then it waits until the answer ends.
     @discardableResult
     func openFromReminder() -> ClockRefresh {
+        // The evening reminder asks for the evening, even if it was closed earlier tonight.
+        eveningClosedOn = nil
         guard !isMidAnswer else {
             pendingEntryMove = .reminder
             return .deferred
