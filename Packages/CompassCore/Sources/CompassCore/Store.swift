@@ -17,11 +17,14 @@ public protocol Store: AnyObject, Sendable {
     /// read in the same step, so another process's write can't slip in between.
     func update(replacingUnreadable: Bool, _ body: (inout CompassSnapshot, _ storedModifiedAt: Date?) throws -> Void) throws -> StoreWrite
     /// The app's save as `SaveQueue` makes it, in one step like `update(replacingUnreadable:_:)`, except that
-    /// what is stored is read only if `body` asks: `body` gets the stamp of what is stored now and a `read`
+    /// what is stored is read only if `body` asks: `body` gets the stamp of what is stored now, a `read`
     /// that decodes it (with `replacingUnreadable`, a damaged file reads as `.empty`; a newer-schema file
-    /// throws), and returns what to write. `SaveQueue` skips the read when the stamp is the one it saw right
-    /// after its own last write or read: nobody wrote since, so the file holds what it knows.
-    func write(replacingUnreadable: Bool, _ body: (_ stored: StoreStamp?, _ read: () throws -> CompassSnapshot) throws -> CompassSnapshot) throws -> StoreWrite
+    /// throws) and a `refuseNewer` that throws for a newer-schema file without decoding the rest, and
+    /// returns what to write. `SaveQueue` skips the read when the stamp is the one it saw right after its own
+    /// last write or read (nobody wrote since, so the file holds what it knows), and only refuses a newer
+    /// file when it would throw away what it read anyway (`StoreReload.shouldRead` is false).
+    func write(replacingUnreadable: Bool, _ body: (_ stored: StoreStamp?, _ read: () throws -> CompassSnapshot,
+                                                  _ refuseNewer: () throws -> Void) throws -> CompassSnapshot) throws -> StoreWrite
     /// When the stored data last changed on disk (nil: unknown, or nothing stored).
     var modifiedAt: Date? { get }
     /// What is stored now, told apart from any other write (nil: nothing stored, or unknown).
@@ -72,21 +75,21 @@ extension Store {
 
     /// Reads first, always, then lets `body` change what was read.
     public func update(replacingUnreadable: Bool, _ body: (inout CompassSnapshot, Date?) throws -> Void) throws -> StoreWrite {
-        try write(replacingUnreadable: replacingUnreadable) { stamp, read in
+        try write(replacingUnreadable: replacingUnreadable) { stamp, read, _ in
             var snapshot = try read()
             try body(&snapshot, stamp?.modifiedAt)
             return snapshot
         }
     }
 
-    public func write(replacingUnreadable: Bool, _ body: (StoreStamp?, () throws -> CompassSnapshot) throws -> CompassSnapshot) throws -> StoreWrite {
-        let snapshot = try body(stamp) {
+    public func write(replacingUnreadable: Bool, _ body: (StoreStamp?, () throws -> CompassSnapshot, () throws -> Void) throws -> CompassSnapshot) throws -> StoreWrite {
+        let snapshot = try body(stamp, {
             do {
                 return try load()
             } catch StoreError.corrupt where replacingUnreadable {
                 return .empty
             }
-        }
+        }, {})
         try save(snapshot)
         return StoreWrite(snapshot: snapshot, modifiedAt: modifiedAt, stamp: stamp)
     }
@@ -149,14 +152,15 @@ public final class InMemoryStore: Store, Sendable {
     }
 
     /// One step under the lock, as `JSONFileStore` does it under file coordination.
-    public func write(replacingUnreadable: Bool, _ body: (StoreStamp?, () throws -> CompassSnapshot) throws -> CompassSnapshot) throws -> StoreWrite {
+    /// An in-memory store holds no other schema: `refuseNewer` never throws and isn't counted as a read.
+    public func write(replacingUnreadable: Bool, _ body: (StoreStamp?, () throws -> CompassSnapshot, () throws -> Void) throws -> CompassSnapshot) throws -> StoreWrite {
         try state.withLock { s in
             let current = s.snapshot
             var reads = 0
-            let snapshot = try body(Self.stamp(of: s)) {
+            let snapshot = try body(Self.stamp(of: s), {
                 reads += 1
                 return current
-            }
+            }, {})
             s.loadCount += reads
             try Self.save(snapshot, into: &s)
             return StoreWrite(snapshot: snapshot, modifiedAt: s.modifiedAt, stamp: Self.stamp(of: s))
@@ -220,6 +224,33 @@ public struct StoreProblem: Hashable, Sendable {
     }
 }
 
+/// What `JSONFileStore.storedChange(_:against:)` gives: the new snapshot in stored form and how it differs
+/// from the old one, found in the same pass over the days.
+public struct StoredChange: Sendable {
+    /// `asStored(new)`.
+    public var snapshot: CompassSnapshot
+    /// Indexes into `snapshot.days` of the days that differ from `old`'s day under the same key (or that
+    /// `old` doesn't have). Every other day equals that day of `old`.
+    public var changedDays: [Int]
+    /// `snapshot.days == old.days`: no day changed and none moved, came or went.
+    public var daysUnchanged: Bool
+    /// Something outside `days` differs from `old` (goal, past goals, settings).
+    public var outsideDaysChanged: Bool
+
+    /// `snapshot == old`.
+    public var isUnchanged: Bool { daysUnchanged && !outsideDaysChanged }
+
+    /// The recordings `snapshot` uses that `old` might not have: those of the changed days and of the goals.
+    /// Together with `old.referencedAudioFiles` it covers `snapshot.referencedAudioFiles`, so a caller that
+    /// noted every snapshot before notes the same set without walking the whole history.
+    public var referencedAudioFiles: Set<String> {
+        var names = Set<String>()
+        for i in changedDays { snapshot.days[i].addReferencedAudioFiles(to: &names) }
+        snapshot.addGoalAudioFiles(to: &names)
+        return names
+    }
+}
+
 /// What `JSONFileStore.loadAtLaunch` read: the snapshot (or `.empty` and the problem), and the file's stamp
 /// taken before the read, so it never describes a later write than the one read.
 public struct LaunchLoad: Sendable {
@@ -270,13 +301,25 @@ public final class JSONFileStore: Store, Sendable {
     /// one round trip together. A full round trip of a year of days takes tens of milliseconds; this takes
     /// about one. Equal to `asStored(new)` (`StoredFormTests`).
     public static func asStored(_ new: CompassSnapshot, against old: CompassSnapshot) -> CompassSnapshot {
+        storedChange(new, against: old).snapshot
+    }
+
+    /// `asStored(_:against:)`, with what the one pass over the days found out: which days differ from `old`,
+    /// and whether the result equals `old`. `AppModel.commit` uses it for its no-op check and for the
+    /// recordings it notes, so neither walks the whole history again (`StoredFormTests`: equal to the full
+    /// computation over random edits).
+    public static func storedChange(_ new: CompassSnapshot, against old: CompassSnapshot) -> StoredChange {
         var changed: [Int] = []
         var oldByKey: [DayKey: Day]?
+        // Every day sits where `old` has its key, and there are as many: then `days` equal `old.days` exactly
+        // when no day changed. Otherwise some position holds a different day, so they differ.
+        var sameOrder = new.days.count == old.days.count
         for (i, day) in new.days.enumerated() {
             let before: Day?
             if i < old.days.count, old.days[i].key == day.key {
                 before = old.days[i] // the usual case: same order, so no lookup
             } else {
+                sameOrder = false
                 if oldByKey == nil { oldByKey = Dictionary(old.days.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first }) }
                 before = oldByKey?[day.key]
             }
@@ -287,10 +330,15 @@ public final class JSONFileStore: Store, Sendable {
         let stored = asStored(rest)
         // Decoding keeps the count and order of `days`; if `rest` didn't encode it came back unchanged,
         // exactly as `asStored(new)` would return `new`.
+        var outside = stored
+        outside.days = []
+        var oldOutside = old
+        oldOutside.days = []
         var out = stored
         out.days = new.days
         for (j, i) in changed.enumerated() { out.days[i] = stored.days[j] }
-        return out
+        return StoredChange(snapshot: out, changedDays: changed, daysUnchanged: sameOrder && changed.isEmpty,
+                            outsideDaysChanged: outside != oldOutside)
     }
 
     /// `asStored(envelope)` for an envelope whose snapshot is already in stored form (the app's snapshot
@@ -318,19 +366,23 @@ public final class JSONFileStore: Store, Sendable {
         try update(replacingUnreadable: false) { snapshot, _ in try body(&snapshot) }.snapshot
     }
 
-    /// One coordinated write: the stamp, the read (only if `body` asks), the atomic write and the stamp
-    /// after it, so another process can't write in between.
-    public func write(replacingUnreadable: Bool, _ body: (StoreStamp?, () throws -> CompassSnapshot) throws -> CompassSnapshot) throws -> StoreWrite {
+    /// One coordinated write: the stamp, the read or the schema check (only if `body` asks), the atomic write
+    /// and the stamp after it, so another process can't write in between.
+    public func write(replacingUnreadable: Bool, _ body: (StoreStamp?, () throws -> CompassSnapshot, () throws -> Void) throws -> CompassSnapshot) throws -> StoreWrite {
         lock.lock(); defer { lock.unlock() }
         if let blocked = blockedBy.withLock({ $0 }) { throw StoreError.newerSchema(blocked) }
         return try coordinated(.writing) { file in
-            let snapshot = try body(Self.stamp(of: file)) {
+            let snapshot = try body(Self.stamp(of: file), {
                 do {
                     return try readFile(at: file)
                 } catch StoreError.corrupt where replacingUnreadable {
                     return .empty
                 }
-            }
+            }, {
+                // The file's bytes and its schema header only (about a tenth of a decode); a damaged file
+                // passes, as `read` with `replacingUnreadable` would replace it.
+                _ = try fileData(at: file)
+            })
             try writeFile(snapshot, to: file)
             let after = Self.stamp(of: file)
             return StoreWrite(snapshot: snapshot, modifiedAt: after?.modifiedAt, stamp: after)
@@ -379,12 +431,18 @@ public final class JSONFileStore: Store, Sendable {
         #endif
     }
 
-    private func readFile(at file: URL) throws -> CompassSnapshot {
-        guard FileManager.default.fileExists(atPath: file.path) else { return .empty }
+    /// The file's bytes, refused if a newer Compass wrote them; nil when there is no file.
+    private func fileData(at file: URL) throws -> Data? {
+        guard FileManager.default.fileExists(atPath: file.path) else { return nil }
         let data = try Data(contentsOf: file)
         if let version = CompassSnapshot.schemaVersion(of: data), version > CompassSnapshot.currentSchema {
             throw StoreError.newerSchema(version)
         }
+        return data
+    }
+
+    private func readFile(at file: URL) throws -> CompassSnapshot {
+        guard let data = try fileData(at: file) else { return .empty }
         do {
             return try Self.decoder().decode(CompassSnapshot.self, from: data)
         } catch {

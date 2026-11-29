@@ -77,8 +77,26 @@ held snapshot's day under the same key are already in that form and are kept, th
 goal, past goals, settings) goes through one encode and decode. A full round trip costs about as much
 as the store write itself and grows with the history (25 ms at a year of heavy days, 76 ms at three, on
 the main actor); this costs about a millisecond and gives the same snapshot (`StoredFormTests`, over
-every fixture and random edits with fractional dates). The test initializer converts the snapshot it is
-given, so the model never holds a date the file couldn't. Deleting a recording goes through `VoiceStorage.delete`,
+every fixture and random edits with fractional dates). The same pass over the days answers the rest of
+`commit` (`JSONFileStore.storedChange`): whether anything changed at all (the no-op check, which
+used to compare the whole history again) and which days did, so `save` reports to `AudioTombstoneLog`
+only the recordings of the changed days and the goals (the rest were noted with the snapshot that held
+them, and the log only ever adds) instead of collecting every recording in the history on each commit.
+`StoredFormTests` checks both answers and the noted set against the full computation over random edits.
+The test initializer converts the snapshot it is given, so the model never holds a date the file couldn't.
+
+**Why the round trip, and not whole seconds at the source.** Making every date whole seconds where it is
+made would let the stored form hold without any round trip, but it can't be shown complete, so
+`asStored` stays. Dates reach the snapshot, the envelope and the state file from places the model's
+clock doesn't cover: the widget's process stamps a completion with its own `Date()` (`Store.setStepDone`,
+read back through the file, so already whole seconds, but nothing enforces it); `SyncCoordinator` dates
+`lastLocalChange` (the envelope's `savedAt`) and merges with `Date()`; `VoiceStorage.delete` records
+audio tombstones at `Date()` (`AudioTombstoneLog.record`); the live recorder dates each take with
+`Date()` (`Recording.createdAt`); `Backup`'s and the unit tests' clocks are injected
+(`AppModel(now:)`), and fixtures and tests build fractional dates on purpose. Any one new `Date()` that
+reaches the snapshot would silently bring the duplicated evening entry (`SyncRound8Tests`) back, where
+the round trip of what changed catches every source, including ones added later, for about a millisecond.
+The on-disk format stays ISO-8601 without fractions either way, so other builds' envelopes decode. Deleting a recording goes through `VoiceStorage.delete`,
 which leaves an audio tombstone so the file leaves iCloud and every device. Only recordings the
 snapshot refers to are uploaded or downloaded.
 
@@ -90,7 +108,10 @@ outcome comes back to the main actor in order (`AppModel.drainSaves`): it sets `
 `lastSavedAt`, takes in a widget change the write found in the file, and reloads the widget, which is why
 the widget only ever reloads after the file it reads was written. Per commit the main actor now spends
 about 1 ms at a year of heavy days and 4 ms at three (stamping, the stored form of what changed, the
-no-op check and the enqueue), where the synchronous write took 30 ms and 107 ms. The worker's write
+no-op check and the enqueue), where the synchronous write took 30 ms and 107 ms. Taking the no-op
+check and the recordings from the stored-form pass cut the preparation from about 2.5 ms to 1.2–1.8 ms
+at a year and from 7–10 ms to 3 ms at three (Linux, release, the same heavy days); about half of what is
+left is `LocalEdits.stamp`. The worker's write
 costs an encode and an atomic write (15 ms and 68 ms); the decode is skipped while nobody else has
 written the file (below). `CompassTests` call `model.flushSaves()` (wait for the worker, apply what came
 back) before they look at the store.
@@ -99,7 +120,7 @@ A save that fails (full disk) sets `model.saveFailed` when its outcome comes bac
 so in I4's words (`SystemSaveNotice`), memory keeps everything, and the save is retried on the next change
 and when the app becomes active (`reloadFromStore` → `SaveQueue.retryOrCheck`, on the worker). A retry on
 becoming active that goes through reloads the widget and tells sync (`SaveOutcome.caughtUp`,
-`SnapshotEffects.storeCaughtUp`, `StoreReload.afterRetry`), which writes its state at once so a wipe held
+`SnapshotEffects.storeCaughtUp`), which writes its state at once so a wipe held
 back while the store didn't hold the snapshot (below) is recorded then, not at the next change or merge.
 The store file is shared with the widget's process: `JSONFileStore` coordinates reads, writes, the
 launch-time copy of an unreadable file and Delete everything (`NSFileCoordinator`, always on the URL the
@@ -123,7 +144,11 @@ disk is what the app wrote, `shouldRead` would be false and the read could only 
 encodes memory and replaces the file without reading it. Only the app and its widget write this file (the
 App Group container is local; other devices' copies are separate envelope files in iCloud Drive), every
 write is atomic and coordinated, and an atomic replace gives a new file number and modification date, so
-the widget's write always changes the stamp, even within the same second. The stamp read at launch seeds
+the widget's write always changes the stamp, even within the same second. A changed stamp is decoded
+only when the change would be taken (`shouldRead`): after a failed write, or for a file that isn't
+newer, what is read would be thrown away, so the write only checks the file's schema header (about a
+tenth of a decode; `Store.write`'s `refuseNewer`) and still refuses a file from a newer Compass, as the
+read would have; a damaged file is replaced, as before. The stamp read at launch seeds
 it, so a launch that reads the file never decodes it again until the widget writes. That stamp is read
 before the file (`JSONFileStore.loadAtLaunch`, which also gives `lastSavedAt`): a widget write landing
 between the two reads then changes the stamp and is taken in on becoming active or by the first save,
@@ -142,8 +167,11 @@ It ends when the queue reports idle and still is idle on the main actor, or when
 expiration handler ends it). Only one is held at a time, each is ended exactly once, and none begins while
 the app is active. The begin/end-once rules (one task, ended on release or expiration, an expiration
 during `begin` ending it at once) are `BackgroundTaskHolder` (CompassCore), which sync's pushes and pulls
-use too (`BackgroundWork`, below). `willTerminate` waits for the queue. A write is never half-done on disk (each replaces
-the file atomically), so what can be lost is bounded: if the app crashes, or iOS ends it after the
+use too (`BackgroundWork`, below). `willTerminate` waits for the queue (`flushSaves`). `waitUntilIdle`
+covers work any thread queued before the call: the worker is started under the same lock that marks it
+running, so a write queued from another thread just as the worker was being started is already on the
+worker's queue when the wait's `queue.sync` lands behind it (`SaveQueueTests` stresses it). A write is
+never half-done on disk (each replaces the file atomically), so what can be lost is bounded: if the app crashes, or iOS ends it after the
 background time ran out, the commits made since the last finished write are lost (on a crash, at most
 one write's duration), and a merge among them is pulled again at the next launch. The launch read stays
 synchronous.

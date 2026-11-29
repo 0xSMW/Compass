@@ -124,6 +124,56 @@ final class StoredFormTests: XCTestCase {
         XCTAssertGreaterThan(truncated, fixtures.count * 6 * 6 / 2)
     }
 
+    /// What `storedChange` reports instead of the walks `AppModel.commit` used to make over the whole history
+    /// (`next != snapshot`, every recording the snapshot uses) gives the same answers: the no-op check equals
+    /// the full comparison, the changed days are exactly those that differ, and the recordings noted per
+    /// commit add up to the same set as noting every snapshot whole.
+    func testWhatChangedAnswersLikeTheFullComputation() {
+        var unchanged = 0
+        for (f, fixture) in fixtures.enumerated() {
+            for seed in 0..<6 {
+                var g = SplitMix(state: UInt64(50_000 + f * 1000 + seed))
+                var held = JSONFileStore.asStored(fixture)
+                var notedFull = held.referencedAudioFiles
+                var notedCheap = notedFull
+                for step in 0..<8 {
+                    var next = held
+                    // Sometimes no edit at all, or one that comes out the same in stored form.
+                    switch Int.random(in: 0..<6, using: &g) {
+                    case 0: break
+                    case 1: next.settings.updatedAt = held.settings.updatedAt.map { $0.addingTimeInterval(0.4) }
+                    default: for _ in 0..<Int.random(in: 1...3, using: &g) { edit(&next, &g) }
+                    }
+                    let change = JSONFileStore.storedChange(next, against: held)
+                    let full = JSONFileStore.asStored(next)
+                    let label = "fixture \(f) seed \(seed) step \(step)"
+                    XCTAssertEqual(change.snapshot, full, label)
+                    XCTAssertEqual(change.isUnchanged, full == held, label)
+                    XCTAssertEqual(change.daysUnchanged, full.days == held.days, label)
+                    var a = full, b = held
+                    a.days = []; b.days = []
+                    XCTAssertEqual(change.outsideDaysChanged, a != b, label)
+                    let byKey = Dictionary(held.days.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+                    let differing = full.days.indices.filter { i in
+                        i < held.days.count && held.days[i].key == full.days[i].key ? held.days[i] != full.days[i] : byKey[full.days[i].key] != full.days[i]
+                    }
+                    XCTAssertEqual(change.changedDays, differing, label)
+                    XCTAssertTrue(change.referencedAudioFiles.isSubset(of: full.referencedAudioFiles), label)
+                    XCTAssertTrue(full.referencedAudioFiles.isSubset(of: held.referencedAudioFiles.union(change.referencedAudioFiles)), label)
+                    if change.isUnchanged {
+                        unchanged += 1
+                        continue
+                    }
+                    notedFull.formUnion(full.referencedAudioFiles)
+                    notedCheap.formUnion(change.referencedAudioFiles)
+                    XCTAssertEqual(notedCheap, notedFull, label)
+                    held = change.snapshot
+                }
+            }
+        }
+        XCTAssertGreaterThan(unchanged, 0, "the no-op check was exercised")
+    }
+
     /// Fixtures are already whole seconds; a stored snapshot against `.empty` (every day changed) and
     /// `.empty` against a stored snapshot are both the full round trip.
     func testFixturesAndEdgesAgreeWithTheFullRoundTrip() {
@@ -172,13 +222,9 @@ final class StoredFormTests: XCTestCase {
 
     // MARK: A retried save (review 9, P2)
 
-    func testARetryThatGoesThroughReloadsTheWidgetAndRecordsTheSyncState() {
-        XCTAssertEqual(StoreReload.afterRetry(saveFailed: false), .init(reloadWidgets: true, recordSyncState: true))
-        XCTAssertEqual(StoreReload.afterRetry(saveFailed: true), .init(reloadWidgets: false, recordSyncState: false))
-    }
-
     /// H6's last case: the wipe is held back while the save fails and recorded by the state write the
-    /// successful retry now triggers, so a kill before the next pull no longer loses it.
+    /// successful retry now triggers (`SaveOutcome.caughtUp`, `SaveQueueTests`), so a kill before the next
+    /// pull no longer loses it.
     func testTheStateWriteAfterASuccessfulRetryRecordsTheHeldBackWipe() {
         let key = Fixtures.todayKey
         let old = WipeRecord(wipedAt: key.date(in: cal, hour: 8), appliedWipe: key.date(in: cal, hour: 8))
@@ -187,8 +233,6 @@ final class StoredFormTests: XCTestCase {
         var onDisk = WipeRecord.toSave(inMemory: new, onDisk: old, storeHoldsModel: false)
         XCTAssertEqual(onDisk, old)
         // Becoming active: the retry goes through, and sync is told to write its state.
-        let after = StoreReload.afterRetry(saveFailed: false)
-        XCTAssertTrue(after.recordSyncState)
         onDisk = WipeRecord.toSave(inMemory: new, onDisk: onDisk, storeHoldsModel: true)
         XCTAssertEqual(onDisk, new)
     }

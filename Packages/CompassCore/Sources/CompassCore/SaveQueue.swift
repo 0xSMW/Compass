@@ -121,24 +121,27 @@ public final class SaveQueue: Sendable {
         afterWrites { _ in body() }
     }
 
+    /// The worker is started under the same lock that marks it running, so once a change is queued the work
+    /// that picks it up is on `queue` already: either the run in progress (it looks for more under this lock
+    /// before it stops) or the one started here. `waitUntilIdle`'s `queue.sync` therefore always comes after
+    /// it. (`async` never waits, and nothing that holds this lock waits for `queue`, so this can't deadlock.)
     @discardableResult
     private func schedule(_ change: (inout Pending) -> Void) -> UInt64 {
         let (ticket, start) = pending.withLock { p -> (UInt64, Bool) in
             change(&p)
             if p.running { return (p.lastTicket, false) }
             p.running = true
+            queue.async { self.run() }
             return (p.lastTicket, true)
         }
-        if start {
-            queue.async { self.run() }
-            activity.withLock { $0 }?(true)
-        }
+        if start { activity.withLock { $0 }?(true) }
         return ticket
     }
 
     // MARK: Waiting
 
-    /// Block until everything queued so far is done. Never call it from the worker (`afterWrites`).
+    /// Block until everything queued so far (by any thread, before this call) is done. Never call it from
+    /// the worker (`afterWrites`).
     public func waitUntilIdle() {
         dispatchPrecondition(condition: .notOnQueue(queue))
         queue.sync {}
@@ -241,19 +244,24 @@ public final class SaveQueue: Sendable {
         }
         var tookFrom: CompassSnapshot?
         do {
-            let written = try store.write(replacingUnreadable: true) { stamp, read in
+            let written = try store.write(replacingUnreadable: true) { stamp, read, refuseNewer in
                 var next = job.snapshot
                 // A change taken in earlier that the owner hadn't applied when this was queued.
                 if let carried { next = next.takingWidgetChanges(from: carried) }
                 // Unchanged since this queue last wrote or read it: nothing to take, nothing to decode.
                 guard stamp != known else { return next }
+                // Changed, but nothing would be taken from it (the last write failed, or it isn't newer): no
+                // decode either. A newer-schema file is still refused, as the read would refuse it; a damaged
+                // one is replaced, as the read would give `.empty`.
+                guard StoreReload.shouldRead(fileModifiedAt: stamp?.modifiedAt, lastSavedAt: known?.modifiedAt, saveFailed: failed) else {
+                    try refuseNewer()
+                    return next
+                }
                 let stored = try read()
-                if StoreReload.shouldRead(fileModifiedAt: stamp?.modifiedAt, lastSavedAt: known?.modifiedAt, saveFailed: failed) {
-                    let taken = next.takingWidgetChanges(from: stored)
-                    if taken != next {
-                        tookFrom = stored
-                        next = taken
-                    }
+                let taken = next.takingWidgetChanges(from: stored)
+                if taken != next {
+                    tookFrom = stored
+                    next = taken
                 }
                 return next
             }
@@ -266,7 +274,7 @@ public final class SaveQueue: Sendable {
                 return w.externalCount
             }
             return SaveOutcome(write: .succeeded, ticket: job.ticket, modifiedAt: written.modifiedAt, fileChanges: tookFrom,
-                               caughtUp: retried && StoreReload.afterRetry(saveFailed: false).recordSyncState, changesID: changesID)
+                               caughtUp: retried, changesID: changesID)
         } catch {
             worker.withLock { $0.failed = true }
             return SaveOutcome(write: .failed(String(describing: error)), ticket: job.ticket, modifiedAt: nil, fileChanges: nil,
@@ -314,7 +322,9 @@ public struct SaveOutcome: Equatable, Sendable {
     /// (`takingWidgetChanges`), or a check read it. The owner takes the same changes into memory.
     public var fileChanges: CompassSnapshot?
     /// A retry asked for by `retryOrCheck` went through after a failed write: the store holds memory again,
-    /// and sync records what it held back (`StoreReload.afterRetry`).
+    /// so the widget reloads (as after any write) and sync writes its state, recording a wipe it held back
+    /// while the store didn't hold the snapshot that carried it out (`WipeRecord.toSave`). A retry that
+    /// fails again posts a failure instead, so nothing follows it.
     public var caughtUp: Bool
     let changesID: UInt64
 }

@@ -23,7 +23,7 @@ final class GatedStore: Store, Sendable {
     var modifiedAt: Date? { inner.modifiedAt }
     var stamp: StoreStamp? { inner.stamp }
 
-    func write(replacingUnreadable: Bool, _ body: (StoreStamp?, () throws -> CompassSnapshot) throws -> CompassSnapshot) throws -> StoreWrite {
+    func write(replacingUnreadable: Bool, _ body: (StoreStamp?, () throws -> CompassSnapshot, () throws -> Void) throws -> CompassSnapshot) throws -> StoreWrite {
         let hold = holding.withLock { h -> Bool in
             defer { h = false }
             return h
@@ -165,6 +165,70 @@ final class SaveQueueTests: XCTestCase {
         XCTAssertTrue(drained(queue).isEmpty)
         XCTAssertEqual(store.saveCount, saves)
         XCTAssertEqual(store.loadCount, loads)
+    }
+
+    /// After a failed write the file is never taken in (`StoreReload.shouldRead`), so a file the widget
+    /// changed meanwhile isn't decoded either: neither by a write that fails again nor by the one that
+    /// goes through. Memory wins, as before.
+    func testAfterAFailedWriteAChangedFileIsNotDecoded() throws {
+        let store = InMemoryStore(version(0))
+        let queue = SaveQueue(store: store, knownStamp: nil)
+        queue.enqueue(version(1))
+        queue.waitUntilIdle()
+        store.failsSaving = true
+        queue.enqueue(version(2))
+        queue.waitUntilIdle()
+        store.writeExternally(completed(version(1), at: 15), at: Date().addingTimeInterval(60))
+        let loads = store.loadCount
+
+        queue.enqueue(version(3))
+        queue.waitUntilIdle()
+        XCTAssertEqual(store.loadCount, loads, "a write that fails again doesn't decode the changed file")
+        store.failsSaving = false
+        queue.enqueue(version(4))
+        queue.waitUntilIdle()
+        XCTAssertEqual(store.loadCount, loads, "nor does the one that goes through")
+        XCTAssertEqual(noteCount(try store.load()), 4, "memory is written")
+        XCTAssertFalse(try store.load().day(key)?.step?.isDone ?? true, "the stale file is never taken in")
+        let outcomes = drained(queue)
+        XCTAssertEqual(outcomes.last?.write, .succeeded)
+        XCTAssertNil(outcomes.last?.fileChanges)
+    }
+
+    /// The decode skipped after a failed write doesn't skip the newer-schema refusal: a file from a newer
+    /// Compass is never overwritten, however many writes follow. A damaged file is still replaced.
+    func testAfterAFailedWriteANewerFileIsStillRefusedAndADamagedOneReplaced() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("SaveQueueTests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("Compass/compass.json")
+        let app = JSONFileStore(url: url)
+        try app.save(version(0))
+        let queue = SaveQueue(store: app, knownStamp: app.stamp)
+        var obj = try JSONSerialization.jsonObject(with: JSONFileStore.encoder().encode(version(1))) as! [String: Any]
+        obj["schemaVersion"] = CompassSnapshot.currentSchema + 1
+        let newer = try JSONSerialization.data(withJSONObject: obj)
+        func writeExternally(_ data: Data) throws {
+            try data.write(to: url, options: .atomic)
+            try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(60)], ofItemAtPath: url.path)
+        }
+        try writeExternally(newer)
+
+        queue.enqueue(version(2)) // reads it: refused
+        queue.waitUntilIdle()
+        queue.enqueue(version(3)) // after a failure: not decoded, still refused
+        queue.waitUntilIdle()
+        let outcomes = drained(queue)
+        XCTAssertEqual(outcomes.count, 2)
+        for outcome in outcomes {
+            guard case .failed = outcome.write else { return XCTFail("expected a refusal, got \(outcomes)") }
+        }
+        XCTAssertEqual(try Data(contentsOf: url), newer, "never overwritten")
+
+        try writeExternally(Data("not json".utf8))
+        queue.enqueue(version(4))
+        queue.waitUntilIdle()
+        XCTAssertEqual(drained(queue).map(\.write), [.succeeded])
+        XCTAssertEqual(noteCount(try app.load()), 4, "the damaged file was replaced")
     }
 
     // MARK: The widget's writes
@@ -460,5 +524,47 @@ final class SaveQueueTests: XCTestCase {
         XCTAssertTrue(queue.isIdle)
         XCTAssertEqual(notified.withLock { $0 }, 2, "once per outcome")
         XCTAssertEqual(drained(queue).count, 2)
+    }
+
+    /// Other threads queue work while one waits (the app ending while a transcript or a sync pull queues a
+    /// write): `waitUntilIdle` returns only once everything queued before the call has run, including work
+    /// queued just as the worker was being started by another thread.
+    func testWaitingCoversWorkOtherThreadsQueuedBeforeTheCall() throws {
+        let queue = SaveQueue(store: InMemoryStore(), knownStamp: nil)
+        let done = Mutex(Set<Int>())
+        let queued = Mutex(Set<Int>())
+        let next = Mutex(0)
+        let stop = Mutex(false)
+        let threads = 4
+        let finished = DispatchGroup()
+        for _ in 0..<threads {
+            finished.enter()
+            Thread.detachNewThread {
+                defer { finished.leave() }
+                while !stop.withLock({ $0 }) {
+                    let id = next.withLock { n -> Int in n += 1; return n }
+                    queue.afterWrites { _ in done.withLock { _ = $0.insert(id) } }
+                    queued.withLock { _ = $0.insert(id) }
+                    // Mostly idle between bursts, so the worker keeps stopping and being started again.
+                    if id % 3 == 0 { usleep(UInt32.random(in: 0...50)) }
+                }
+            }
+        }
+        var missed = 0
+        let deadline = Date().addingTimeInterval(1.5)
+        var rounds = 0
+        while Date() < deadline {
+            let before = queued.withLock { $0 }
+            queue.waitUntilIdle()
+            let ran = done.withLock { $0 }
+            missed += before.subtracting(ran).count
+            rounds += 1
+        }
+        stop.withLock { $0 = true }
+        finished.wait()
+        queue.waitUntilIdle()
+        XCTAssertEqual(missed, 0, "work queued before a wait was still pending after it (\(rounds) waits)")
+        XCTAssertEqual(done.withLock { $0 }, queued.withLock { $0 })
+        XCTAssertTrue(queue.isIdle)
     }
 }

@@ -80,6 +80,8 @@ final class AppModel {
     @ObservationIgnored private(set) var moveHarnessClock: ((Date) -> Void)?
     /// What happens after every save (widget reload, sync notification). Spies replace it in tests.
     @ObservationIgnored let effects: SnapshotEffects
+    /// Every recording `snapshot` uses has been reported to `AudioTombstoneLog` (`save`).
+    @ObservationIgnored private var recordingsNoted = false
 
     init(launch: LaunchOptions = .parse()) {
         self.launch = launch
@@ -126,6 +128,7 @@ final class AppModel {
             snapshot = loaded
             lastSavedAt = read.stamp?.modifiedAt
             AudioTombstoneLog.shared.noteReferenced(loaded.referencedAudioFiles)
+            recordingsNoted = true
             conditions = .normal
             calendar = SharedStorage.calendar(for: loaded.settings)
             clock = { Date() }
@@ -241,19 +244,26 @@ final class AppModel {
         let stamped = origin == .local ? LocalEdits.stamp(next, since: snapshot, at: now, device: deviceIdentity) : next
         // Held exactly as the store file and every other device read it (dates in whole seconds): sync
         // compares these dates with decoded ones, and an evening entry's `createdAt` is its identity (E5).
-        // Only what differs from `snapshot` (already in that form) makes the round trip.
-        let next = JSONFileStore.asStored(stamped, against: snapshot)
-        guard next != snapshot else { return }
-        snapshot = next
-        save(origin: origin)
+        // Only what differs from `snapshot` (already in that form) makes the round trip, and the same pass
+        // over the days says whether anything changed and which days did, so nothing below walks the whole
+        // history again.
+        let change = JSONFileStore.storedChange(stamped, against: snapshot)
+        guard !change.isUnchanged else { return }
+        snapshot = change.snapshot
+        save(origin: origin, change: change)
     }
 
     /// Queue the write (the worker writes the newest snapshot; nothing here waits for the disk), tell sync
     /// about a local change. The widget reloads once the write is on disk (`drainSaves`).
-    private func save(origin: SnapshotOrigin) {
+    private func save(origin: SnapshotOrigin, change: StoredChange) {
         saves.enqueue(snapshot)
         if origin != .remote { effects.didChangeLocally() }
-        AudioTombstoneLog.shared.noteReferenced(snapshot.referencedAudioFiles)
+        // Only the recordings of what changed: the rest were noted with the snapshot that held them (at
+        // launch, or by an earlier commit; nothing else that sets `snapshot` adds a recording), and noting
+        // only ever adds to the set. The first commit of a model that didn't note its first snapshot (tests,
+        // fixtures) notes everything.
+        AudioTombstoneLog.shared.noteReferenced(recordingsNoted ? change.referencedAudioFiles : snapshot.referencedAudioFiles)
+        recordingsNoted = true
     }
 
     /// Outcomes come back on the main actor, in order, as soon as each write is done.

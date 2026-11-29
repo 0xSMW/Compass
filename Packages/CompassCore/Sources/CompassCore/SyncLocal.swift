@@ -211,14 +211,24 @@ extension CompassSnapshot {
     /// recording (its item gone, or replaced on redo) never travels again.
     public var referencedAudioFiles: Set<String> {
         var names = Set<String>()
-        for d in days {
-            for r in d.reflectionVersions { if let f = r.audioFileName { names.insert(f) } }
-            for n in d.notes where n.isSpoken { names.insert(AudioNaming.fileName(for: n.id)) }
-        }
+        for d in days { d.addReferencedAudioFiles(to: &names) }
+        addGoalAudioFiles(to: &names)
+        return names
+    }
+
+    /// The B7 answers of the goal and past goals.
+    func addGoalAudioFiles(to names: inout Set<String>) {
         for g in [goal].compactMap({ $0 }) + pastGoals {
             if let why = g.why, why.isSpoken { names.insert(AudioNaming.fileName(for: why.id)) }
         }
-        return names
+    }
+}
+
+extension Day {
+    /// The day's evening entries (all versions) and spoken notes.
+    func addReferencedAudioFiles(to names: inout Set<String>) {
+        for r in reflectionVersions { if let f = r.audioFileName { names.insert(f) } }
+        for n in notes where n.isSpoken { names.insert(AudioNaming.fileName(for: n.id)) }
     }
 }
 
