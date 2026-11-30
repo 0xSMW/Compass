@@ -268,6 +268,7 @@ private struct PartEditor: View {
 
 struct GoalAchievedView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var dts
 
     var body: some View {
         let goal = model.goal ?? model.snapshot.pastGoals.first
@@ -307,7 +308,10 @@ struct GoalAchievedView: View {
         VStack(alignment: .leading, spacing: 4) {
             CompassText("\(title) · \(HistoryFormat.shortDate(day.key.date(in: model.calendar, hour: 12), calendar: model.calendar))",
                         style: .caption, color: .ink3)
-            CompassText(day.step.flatMap { $0.isDone ? $0.title : nil } ?? day.reflection?.displayText ?? "", style: .heading)
+            // A reflection is titled as on D5 and E2 (never its whole transcript), with E2's line limit; the
+            // full words stay on the day in History. A done step's title shows whole.
+            CompassText(ReflectionRules.achievedStepTitle(for: day), style: .heading)
+                .lineLimit(day.step?.isDone == true ? nil : (dts.isAccessibilitySize ? 5 : 3))
         }
         .accessibilityElement(children: .combine)
     }

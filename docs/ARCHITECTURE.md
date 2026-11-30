@@ -446,8 +446,8 @@ synchronous.
 - Launch args: `-screen <ID>` loads the fixture into `AppModel` (in-memory store, fake services, fixed
   clock) and shows that screen; `-ax5` forces Dynamic Type AX5 (automatic for A8, B8, C11, C11b, D7, D8,
   E6); `-uitest` forces reduced motion; `-variant restore-choice|reminders-off|update-required|icloud-off|
-  exporting|export-failed` (with `-screen A1`/`H1`/`A1`/`A7`/`H1`/`H1`), `long-reflection` (D5, E2),
-  `nothing-said` (D3) or `look-back` (C3) draws a state no board shows, for the screenshot extras. The
+  exporting|export-failed` (with `-screen A1`/`H1`/`A1`/`A7`/`H1`/`H1`), `long-reflection` (D5, E2, G2),
+  `nothing-said` (D3), `typing` (D3 typing a reflection, keyboard drawn) or `look-back` (C3) draws a state no board shows, for the screenshot extras. The
   typing variants (`edit-note`, `add-words`, `delete-note` on C3; `add-part`, `edit-part`, `remove-part` on
   G1; `long-text` on B3/B5/B8/C10; `change-step` on C10; `note-under-notice` on I2) draw keyboard and
   long-text states; the keyboard ones draw a keyboard where the system's would be and tell `KeyboardFrame`
@@ -489,7 +489,8 @@ synchronous.
 - Evening reflections (`ReflectionRules`, `EveningFlow.swift`): a take stops on a 6 s pause
   (`SilenceDetector.reflectionPause`; short answers keep 2.5 s). With no summary the title is the words when
   they fit 60 characters, else their opening (`headline(from:)`), and the full words take the Transcript
-  slot; D5 and E2 cap the title at 3 lines (5 at AX). "Record again" keeps the saved reflection and its
+  slot; D5 and E2 cap the title at 3 lines (5 at AX). G2 titles a step day moved by its reflection the same
+  way (`achievedStepTitle(for:)`, same line cap) with no Transcript row; the words stay on the day in History. "Record again" keeps the saved reflection and its
   audio until the new take is saved with words; Close or an empty take keeps the old one
   (`ReflectionRules.settle`). Before anything is said, D3/D4 offer "Back" to the question (Done's
   completion of the step is undone).
@@ -528,7 +529,9 @@ environment like `Text`: Dynamic Type, `.lineLimit`, `.multilineTextAlignment`, 
 line breaks turned into spaces (`TextEntryRules`). While the keyboard is up, `UnderlineField` shows only the
 lines that fit between its top and the lifted action on the current screen (`TypingLayout.visibleLines`,
 8pt least gap, `reserveBelow` for B5's chip) and scrolls inside beyond that, caret in view; a field capped
-to one line still wraps. Today's note and "Change step" field (`TodayNoteField`) is one line as drawn and
+to one line still wraps. A field in a scrolling column passes its own cap (`maxVisibleLines`): D3/D4 typing on
+a phone shorter than 844 scrolls the question and field as one column ending 8 above the lifted action, opened
+on the field, with the question under a 40pt top fade (`TopFade`) when they don't fit. Today's note and "Change step" field (`TodayNoteField`) is one line as drawn and
 grows upward from its 56pt slot to four lines, then scrolls. `.compassFont` remains only for the widget extension (no UIKit there; the
 app's I6 board passes `CompassText` into `TodayWidgetContent`).
 
@@ -606,7 +609,7 @@ note → 21:05 → D1 → D5 and fails on any broken hop:
    and checks their controls are on screen. The tap-through test runs in the same job, and the privacy
    step checks the app's and the widget's manifests.
    `testZ_TypingExtras` shoots the typing variants (`CompassUITests/TypingExtras.swift`) to
-   `renders/ios/extra/<ID>-<variant>.png` and checks the field, Save and Cancel sit above the keys.
+   `renders/ios/extra/<ID>-<variant>[-ax5].png` and checks the field, Save and Cancel sit above the keys.
 3. `small` (macos-26, in parallel with `app`): an iPhone SE simulator (375×667 pt) runs the keyboard pass
    (`renders/ios-se/A4k|B5|C10.png`, plus the size-dependent typing variants as
    `renders/ios-se/<ID>-<variant>.png`, `testTypingStatesFitOnSmallScreens`) and all 66 screens

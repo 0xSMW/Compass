@@ -74,6 +74,15 @@ struct EveningReflectView: View {
     private var session: EveningSession { model.eveningSession }
     @State private var focused = false
     private var capture: VoiceCapture { model.voice }
+    @Environment(\.dynamicTypeSize) private var dts
+    /// Where the subject line ends and how tall the question is (screen points), for the short-phone
+    /// typing column.
+    @State private var subjectBottom: CGFloat?
+    @State private var questionHeight: CGFloat?
+    /// The short-phone typing column is scrolled down from its top (the question runs under a fade).
+    @State private var columnScrolled = false
+    /// The `typing` screenshot extra: the field drawn focused and a keyboard where the system's would be.
+    private var drawsTypingFixture: Bool { model.fixture != nil && model.launch.variant == .typing }
 
     private var outcome: ReflectionOutcome { session.outcome ?? (id == .d4 ? .notToday : .moved) }
     private var kind: EveningKind { session.kind ?? (model.eveningDay?.step == nil ? .noStep : .stepOpen) }
@@ -101,7 +110,11 @@ struct EveningReflectView: View {
                                                    action: { model.backToEveningQuestion() }) : nil,
                    scalesText: true).region(.nav)
 
-            SubjectLine(icon: subject.icon, text: subject.text).region(.subject)
+            SubjectLine(icon: subject.icon, text: subject.text)
+                .onGeometryChange(for: CGFloat.self) { proxy in
+                    proxy.frame(in: NamedCoordinateSpace.named(flowScreenCoordinateSpace)).maxY
+                } action: { subjectBottom = $0 }
+                .region(.subject)
 
             if session.typing {
                 typing
@@ -146,20 +159,67 @@ struct EveningReflectView: View {
 
     @ViewBuilder
     private var typing: some View {
-        VStack(alignment: .leading, spacing: Space.s) {
-            CompassText(question, style: .title, color: .ink2)
-            UnderlineField(prompt: "Type it here", text: Bindable(session).draft, style: .live, focused: $focused, label: question)
+        ScreenMetricsReader { metrics in
+            if metrics.size.height < ScreenMetrics.designHeight {
+                shortTypingColumn(metrics)
+            } else {
+                VStack(alignment: .leading, spacing: Space.s) {
+                    CompassText(question, style: .title, color: .ink2)
+                    UnderlineField(prompt: "Type it here", text: Bindable(session).draft, style: .live, focused: $focused,
+                                   showsFocus: drawsTypingFixture, label: question)
+                }
+                .region(.focal)
+            }
         }
-        .region(.focal)
         .onAppear { if model.fixture == nil { DispatchQueue.main.async { focused = true } } }
 
         AboveKeyboardAction(
             title: "Save",
-            enabled: !session.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || session.pendingRecording != nil
+            enabled: !session.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || session.pendingRecording != nil,
+            drawsKeyboard: drawsTypingFixture
         ) {
             focused = false
             model.saveTypedReflection(session.draft)
         }
+    }
+
+    /// A shorter phone (iPhone SE): a question on two lines would put the field under the lifted action, so
+    /// the question and field scroll as one column that ends 8 above it. At rest the question sits on 224 as
+    /// on 844; when they don't fit, the column opens scrolled to the field (at least one full line, more if
+    /// the question leaves room) and the question runs up under a 40pt fade toward the subject line.
+    private func shortTypingColumn(_ metrics: ScreenMetrics) -> some View {
+        let focalTop = metrics.y(Region.focal.top ?? 224)
+        let top = min(focalTop, (subjectBottom ?? focalTop) + Space.s)
+        let actionTop = metrics.aboveKeyboardSpan.top
+        let bottom = actionTop - CGFloat(TypingLayout.leastGap)
+        let lineHeight = CompassType.live.lineHeight(for: dts)
+        let fieldTop = focalTop + (questionHeight ?? 0) + Space.s
+        let lines = TypingLayout.visibleLines(1...6, fieldTop: Double(fieldTop), lineHeight: Double(lineHeight),
+                                              below: Double(Space.s + 1.5), actionTop: Double(actionTop))
+        return ScrollView {
+            VStack(alignment: .leading, spacing: Space.s) {
+                CompassText(question, style: .title, color: .ink2)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { questionHeight = $0 }
+                UnderlineField(prompt: "Type it here", text: Bindable(session).draft, style: .live, focused: $focused,
+                               showsFocus: drawsTypingFixture, label: question, maxVisibleLines: lines.upperBound)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, focalTop - top)
+            .padding(.horizontal, Space.inset)
+        }
+        .scrollIndicators(.hidden)
+        .scrollBounceBehavior(.basedOnSize)
+        .defaultScrollAnchor(.bottom, for: .initialOffset)
+        .defaultScrollAnchor(.bottom, for: .sizeChanges)
+        .onScrollGeometryChange(for: Bool.self) { geo in
+            geo.contentOffset.y + geo.contentInsets.top > 0.5
+        } action: { _, scrolled in
+            columnScrolled = scrolled
+        }
+        .mask(TopFade(active: columnScrolled))
+        .frame(height: max(0, bottom - top))
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .padding(.top, top)
     }
 }
 
@@ -338,6 +398,19 @@ struct BottomFade: View {
         VStack(spacing: 0) {
             Color.black
             LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 40)
+        }
+    }
+}
+
+/// Clear, then opaque over the first 40pt while `active`: the mask for a column scrolled up under its top
+/// (D3 typing on a short phone).
+struct TopFade: View {
+    var active: Bool
+
+    var body: some View {
+        VStack(spacing: 0) {
+            LinearGradient(colors: [active ? .clear : .black, .black], startPoint: .top, endPoint: .bottom).frame(height: 40)
+            Color.black
         }
     }
 }

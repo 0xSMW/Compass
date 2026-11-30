@@ -266,6 +266,8 @@ struct UnderlineField: View {
     var returnKey: UIReturnKeyType = .done
     /// Room to keep free under the underline, above the lifted action (B5's chip: 16 + 44).
     var reserveBelow: CGFloat = 0
+    /// A lower cap set by the screen (a field in a scrolling column, whose own top moves as it scrolls).
+    var maxVisibleLines: Int? = nil
     var onSubmit: (() -> Void)? = nil
 
     @State private var internalFocus = false
@@ -291,11 +293,13 @@ struct UnderlineField: View {
 
     /// Lines that fit between the field's top and the lifted action on this screen.
     private var cap: Int? {
-        guard let top, lines.upperBound > 1 else { return nil }
-        return TypingLayout.visibleLines(
+        guard lines.upperBound > 1 else { return nil }
+        guard let top else { return maxVisibleLines }
+        let fit = TypingLayout.visibleLines(
             lines, fieldTop: Double(top), lineHeight: Double(style.lineHeight(for: dts)),
             below: Double(Space.s + 1.5 + reserveBelow), actionTop: Double(metrics.aboveKeyboardSpan.top)
         ).upperBound
+        return min(fit, maxVisibleLines ?? fit)
     }
 }
 

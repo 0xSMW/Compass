@@ -18,6 +18,9 @@ enum TypingExtras {
         case subjectAboveFocal(prefix: String)
         /// A control that must be on screen and hittable.
         case control(label: String)
+        /// A field under a question (D3 typed): at least one full line shown, its underline at least 8
+        /// above the lifted action.
+        case lineAboveAction(action: String)
     }
 
     struct Shot {
@@ -26,7 +29,9 @@ enum TypingExtras {
         let check: Check
         /// Size-dependent: also shot on the iPhone SE.
         var small: Bool = true
-        var name: String { "\(id.rawValue)-\(variant)" }
+        /// At AX5 (`-ax5`, `-ax5` added to the name).
+        var ax5: Bool = false
+        var name: String { "\(id.rawValue)-\(variant)" + (ax5 ? "-ax5" : "") }
     }
 
     static let shots: [Shot] = [
@@ -38,6 +43,13 @@ enum TypingExtras {
         Shot(id: .c10, variant: "long-text", check: .todayField),
         Shot(id: .c10, variant: "change-step", check: .todayField),
         Shot(id: .b3, variant: "long-text", check: .subjectAboveFocal(prefix: "Patient with the team")),
+        // D3 typed: at Large the question is one line; at AX5 it takes two on any phone, and on the SE the
+        // question and field scroll as one column so the field keeps a line above Save.
+        Shot(id: .d3, variant: "typing", check: .lineAboveAction(action: "Save")),
+        Shot(id: .d3, variant: "typing", check: .lineAboveAction(action: "Save"), ax5: true),
+        // G2's last step is a day moved by a long reflection: titled as on E2, not drawn whole (also on the SE).
+        Shot(id: .g2, variant: "long-reflection", check: .control(label: "Set the next goal")),
+        Shot(id: .g2, variant: "long-reflection", check: .control(label: "Set the next goal"), ax5: true),
         Shot(id: .b8, variant: "long-text", check: .control(label: "Speak your intention"), small: false),
         Shot(id: .i2, variant: "note-under-notice", check: .control(label: "Sam is free Friday after 7"), small: false),
         Shot(id: .c3, variant: "delete-note", check: .control(label: "Delete note"), small: false),
@@ -47,7 +59,7 @@ enum TypingExtras {
     /// Launch, wait for the screen, save `<name>.png` under `directory`, then check the state.
     static func run(_ shot: Shot, in test: XCTestCase, directory: URL, fileName: String) {
         let app = XCUIApplication()
-        app.launchArguments = ["-screen", shot.id.rawValue, "-uitest", "-variant", shot.variant]
+        app.launchArguments = ["-screen", shot.id.rawValue, "-uitest", "-variant", shot.variant] + (shot.ax5 ? ["-ax5"] : [])
         app.launch()
         let marker = app.descendants(matching: .any)["screen-\(shot.id.rawValue)"]
         if !marker.waitForExistence(timeout: 10) {
@@ -101,6 +113,16 @@ enum TypingExtras {
                 XCTAssertFalse(chip.frame.intersects(field.frame), "\(name): chip \(chip.frame) overlaps the field \(field.frame)")
                 XCTAssertFalse(chip.frame.intersects(action.frame), "\(name): chip \(chip.frame) covered by the action \(action.frame)")
             }
+        case .lineAboveAction(let label):
+            guard let field else { XCTFail("\(name): no text field"); return }
+            let action = app.buttons[label]
+            guard action.waitForExistence(timeout: 3) else { XCTFail("\(name): no “\(label)”"); return }
+            XCTAssertLessThanOrEqual(action.frame.maxY, keyboardTop + 0.5, "\(name): action under the keyboard (\(action.frame))")
+            // One live line is 32pt (40 at AX5); the underline is 16 + 1.5 under the text, then 8 to the action.
+            XCTAssertGreaterThanOrEqual(field.frame.height, 31, "\(name): field shows less than a line (\(field.frame))")
+            XCTAssertLessThanOrEqual(field.frame.maxY + 17.5 + 8, action.frame.minY + 1,
+                                     "\(name): field \(field.frame) too close to the action \(action.frame)")
+            XCTAssertGreaterThanOrEqual(field.frame.minY, window.minY + 104, "\(name): field over the nav (\(field.frame))")
         case .todayField:
             guard let field else { XCTFail("\(name): no text field"); return }
             XCTAssertLessThanOrEqual(field.frame.maxY, keyboardTop + 0.5, "\(name): field under the keyboard (\(field.frame))")

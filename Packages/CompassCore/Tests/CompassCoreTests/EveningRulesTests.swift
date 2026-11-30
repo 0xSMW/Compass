@@ -68,6 +68,30 @@ final class EveningRulesTests: XCTestCase {
         XCTAssertFalse(ReflectionRules.showsTranscript(r))
     }
 
+    func testAchievedStepIsTheDoneStepOrTheReflectionTitledLikeE2() {
+        let key = Fixtures.todayKey
+        let created = Fixtures.referenceDate
+        let done = Step(title: "Signed Ridgeline", createdAt: created, completedAt: created)
+        let long = Reflection(outcome: .moved, transcript: Fixtures.unsummarisedReflection, partID: nil, createdAt: created)
+        XCTAssertEqual(ReflectionRules.achievedStepTitle(for: Day(key: key, step: done, reflection: long)), "Signed Ridgeline")
+
+        let open = Step(title: "Call Lena", createdAt: created)
+        let reflected = Day(key: key, step: open, reflection: long)
+        XCTAssertEqual(ReflectionRules.achievedStepTitle(for: reflected), ReflectionRules.dayTitle(for: long),
+                       "a long reflection is titled, not drawn whole")
+        XCTAssertLessThanOrEqual(ReflectionRules.achievedStepTitle(for: reflected).count, ReflectionRules.titleBudget)
+
+        var summarised = long
+        summarised.summary = "Cooked at Sam’s."
+        XCTAssertEqual(ReflectionRules.achievedStepTitle(for: Day(key: key, reflection: summarised)), "Cooked at Sam’s.")
+
+        let short = Reflection(outcome: .moved, transcript: "Ran 5k.", partID: nil, createdAt: created)
+        XCTAssertEqual(ReflectionRules.achievedStepTitle(for: Day(key: key, reflection: short)), "Ran 5k.")
+        let wordless = Reflection(outcome: .moved, transcript: "", partID: nil, createdAt: created)
+        XCTAssertEqual(ReflectionRules.achievedStepTitle(for: Day(key: key, reflection: wordless)), "")
+        XCTAssertEqual(ReflectionRules.achievedStepTitle(for: Day(key: key)), "")
+    }
+
     func testLongReflectionFixture() {
         let key = Fixtures.todayKey
         let snap = Fixtures.withLongReflection(Fixtures.fixture(for: .d5).snapshot, on: key)

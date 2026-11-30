@@ -373,6 +373,16 @@ public enum ReflectionRules {
         return r.summaryState == .waitingForNetwork ? "Saved as audio." : "Saved."
     }
 
+    /// G2's first and last step: the step done that day, else the day's reflection titled as on D5 and
+    /// E2 (its summary, or `headline(from:)` of its words), never a whole transcript at heading size.
+    /// Empty when the day has neither.
+    public static func achievedStepTitle(for day: Day) -> String {
+        if let step = day.step, step.isDone { return step.title }
+        guard let r = day.reflection else { return "" }
+        if let s = r.summary, !s.isEmpty { return s }
+        return r.transcript.isEmpty ? "" : headline(from: r.transcript)
+    }
+
     /// What the pen (D5) opens with: the summary, else the title made from the words, never the whole
     /// transcript at title size.
     public static func summaryDraft(for r: Reflection) -> String {

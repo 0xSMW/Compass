@@ -44,7 +44,10 @@ enum LaunchHarness {
             f.snapshot.settings.notificationsEnabled = false
         }
         switch launch.variant {
-        case .longReflection?: f.snapshot = Fixtures.withLongReflection(f.snapshot, on: f.selectedDay ?? f.todayKey)
+        case .longReflection?:
+            f.snapshot = Fixtures.withLongReflection(f.snapshot, on: f.selectedDay ?? f.todayKey)
+            // G2: the last step is a day with no step, moved by its reflection ("What did you do?").
+            if id == .g2 { f.snapshot.updateDay(f.todayKey) { $0.step = nil } }
         case .nothingSaid?: f.transcript = nil
         case .lookBack?: f.now = Fixtures.date(Fixtures.todayKey, 21, 10)
         case .speechOff?: f.conditions.speech = .denied
@@ -104,6 +107,10 @@ enum LaunchHarness {
             ExportSession.shared.state = .preparing
         case .exportFailed?:
             ExportSession.shared.state = .failed
+        case .typing?:
+            // D3 typed: a reflection being typed under the question, keyboard up (drawn by the screen).
+            model.eveningSession.typing = true
+            model.eveningSession.draft = "Sam called back, so we moved dinner to Friday and I booked the table"
         // Data-only variants (`setup`), or ones the screens read themselves.
         default:
             break

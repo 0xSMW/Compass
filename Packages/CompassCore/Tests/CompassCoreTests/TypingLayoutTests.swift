@@ -25,6 +25,17 @@ final class TypingLayoutTests: XCTestCase {
         XCTAssertEqual(TypingLayout.visibleLines(1...6, fieldTop: 280, lineHeight: 32, below: underline, actionTop: 335), 1...1)
     }
 
+    func testATwoLineQuestionOnAnSEStillLeavesTheFieldALine() {
+        // D3 typing on SE with the question on two title lines: the field would start at 320, under the
+        // action at 335. The question and field scroll as one column ending 8 above the action, and the
+        // field gets the lines that fit below the question: one, at Large and at AX5 (52pt title, 40pt live).
+        XCTAssertEqual(TypingLayout.visibleLines(1...6, fieldTop: 224 + 80 + 16, lineHeight: 32, below: underline, actionTop: 335), 1...1)
+        XCTAssertEqual(TypingLayout.visibleLines(1...6, fieldTop: 224 + 104 + 16, lineHeight: 40, below: underline, actionTop: 335), 1...1)
+        // The column (224 to 327) holds that line: underline and gap included, it ends on the column's bottom.
+        let column = 335 - TypingLayout.leastGap - 224
+        XCTAssertGreaterThanOrEqual(column, 40 + underline)
+    }
+
     func testNeverFewerThanOneLineAndNeverMoreThanTheField() {
         XCTAssertEqual(TypingLayout.visibleLines(1...6, fieldTop: 400, lineHeight: 40, below: underline, actionTop: 335), 1...1)
         XCTAssertEqual(TypingLayout.visibleLines(1...6, fieldTop: 0, lineHeight: 40, below: 0, actionTop: 2000), 1...6)
