@@ -38,8 +38,8 @@ struct TodayNoteField: View {
                 .contentShape(RoundedRectangle(cornerRadius: 28, style: .circular))
             CircleButton(.ok, label: saveLabel, style: .fill, action: onSave)
         }
-        // The goal can run behind a grown field on a short phone: back the row with the ground, 16 above it.
-        .background(Color.ground.padding(.horizontal, -Space.inset).padding(.top, -Space.s))
+        // The goal can run behind a grown field on a short phone: back the row with the ground, 16 above and below it (down to the keys).
+        .background(Color.ground.padding(.horizontal, -Space.inset).padding(.vertical, -Space.s))
         // Its own height (one to four lines), drawn up out of the 56pt slot.
         .fixedSize(horizontal: false, vertical: true)
         .frame(height: 56, alignment: .bottom)
