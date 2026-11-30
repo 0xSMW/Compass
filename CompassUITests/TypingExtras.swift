@@ -114,6 +114,12 @@ enum TypingExtras {
         case .control(let label):
             let control = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", label)).firstMatch
             guard control.waitForExistence(timeout: 3) else { XCTFail("\(name): no “\(label)”"); return }
+            if !control.isHittable {
+                // A short phone scrolls Today's notes row with the header (TodayLayout): scroll it into view.
+                let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
+                from.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)))
+                Thread.sleep(forTimeInterval: 0.6)
+            }
             XCTAssertTrue(window.contains(control.frame), "\(name): “\(label)” runs off the screen (\(control.frame))")
             XCTAssertTrue(control.isHittable, "\(name): “\(label)” isn't hittable (\(control.frame))")
         }

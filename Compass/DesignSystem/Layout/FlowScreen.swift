@@ -179,9 +179,10 @@ struct TodayScaffold<Header: View, Notes: View, Card: View, Dock: View, Overlay:
             .mask {
                 VStack(spacing: 0) {
                     Color.black
+                    // Compact: a shorter fade, so the goal's last line isn't dimmed when the notes row follows it.
                     LinearGradient(colors: [.black, clipped && !forceScrolledToEnd ? .clear : .black],
                                    startPoint: .top, endPoint: .bottom)
-                        .frame(height: 48)
+                        .frame(height: compact ? Space.m : 48)
                 }
             }
             .onAppear {
