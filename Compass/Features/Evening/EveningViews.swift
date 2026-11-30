@@ -315,14 +315,17 @@ private extension View {
     @ViewBuilder
     func savedRegion(_ region: Region, scrolls: Bool) -> some View {
         if scrolls {
-            ViewThatFits(in: .vertical) {
-                self
-                ScrollView { self.frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 40) }
-                    .scrollIndicators(.hidden)
-                    .scrollBounceBehavior(.basedOnSize)
-                    .mask(BottomFade())
+            ScreenMetricsReader { metrics in
+                ViewThatFits(in: .vertical) {
+                    self
+                    ScrollView { self.frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 40) }
+                        .scrollIndicators(.hidden)
+                        .scrollBounceBehavior(.basedOnSize)
+                        .mask(BottomFade())
+                }
+                // A shorter phone: down to 24 above the player (the open transcript's line), not 592.
+                .region(metrics.size.height < ScreenMetrics.designHeight ? .custom(top: 224, bottom: 648) : region)
             }
-            .region(region)
         } else {
             self.region(region)
         }

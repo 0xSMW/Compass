@@ -29,7 +29,7 @@ struct HistoryDayView: View {
                         VStack(alignment: .leading, spacing: 0) {
                             DaySubject(key: key, day: day, mark: mark, showsIntention: !ax)
                             summaryAndChip(day, reflection: reflection)
-                                .padding(.top, ax ? Space.xl : Space.m)
+                                .padding(.top, Space.m)
                             transcriptAndNotes(day)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.top, Space.m)
