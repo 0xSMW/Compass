@@ -310,10 +310,32 @@ struct EveningSavedView: View {
 // MARK: - Saved-state pieces
 
 private extension View {
-    /// The saved state's column: on its region, scrolling inside it when it doesn't fit (`scrollingRegion`).
+    /// The saved state's column: on its region, scrolling inside it when it doesn't fit (like
+    /// `scrollingRegion`), with the last 40pt fading out so the cut reads as "more below".
     @ViewBuilder
     func savedRegion(_ region: Region, scrolls: Bool) -> some View {
-        if scrolls { scrollingRegion(region) } else { self.region(region) }
+        if scrolls {
+            ViewThatFits(in: .vertical) {
+                self
+                ScrollView { self.frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 40) }
+                    .scrollIndicators(.hidden)
+                    .scrollBounceBehavior(.basedOnSize)
+                    .mask(BottomFade())
+            }
+            .region(region)
+        } else {
+            self.region(region)
+        }
+    }
+}
+
+/// Opaque, then clear over the last 40pt: the mask for a column cut by the region below it.
+struct BottomFade: View {
+    var body: some View {
+        VStack(spacing: 0) {
+            Color.black
+            LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 40)
+        }
     }
 }
 

@@ -33,14 +33,13 @@ struct HistoryDayView: View {
                             transcriptAndNotes(day)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.top, Space.m)
-                                .padding(.bottom, 96)
+                                .padding(.bottom, 48)
                         }
                         .padding(.horizontal, Space.inset)
                     }
                     .scrollIndicators(.hidden)
                     .scrollBounceBehavior(.basedOnSize)
-                    .mask(LinearGradient(stops: [.init(color: .black, location: 0.8), .init(color: .clear, location: 1)],
-                                         startPoint: .top, endPoint: .bottom))
+                    .mask(BottomFade())
                     .region(.custom(top: 128, bottom: 648, inset: 0))
                 } else {
                     VStack(alignment: .leading, spacing: 0) {
@@ -415,9 +414,8 @@ private struct ShortScreenFade: ViewModifier {
         ScreenMetricsReader { metrics in
             if metrics.size.height < ScreenMetrics.designHeight {
                 content
-                    .contentMargins(.bottom, 64, for: .scrollContent)
-                    .mask(LinearGradient(stops: [.init(color: .black, location: 0.85), .init(color: .clear, location: 1)],
-                                         startPoint: .top, endPoint: .bottom))
+                    .contentMargins(.bottom, 48, for: .scrollContent)
+                    .mask(BottomFade())
             } else {
                 content
             }
