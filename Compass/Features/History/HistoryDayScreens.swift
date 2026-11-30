@@ -28,7 +28,7 @@ struct HistoryDayView: View {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 0) {
                             DaySubject(key: key, day: day, mark: mark, showsIntention: !ax)
-                            summaryAndChip(day, reflection: reflection)
+                            VStack(alignment: .leading, spacing: 0) { summaryAndChip(day, reflection: reflection) }
                                 .padding(.top, Space.m)
                             transcriptAndNotes(day)
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -111,22 +111,24 @@ struct HistoryDayView: View {
         .onChange(of: openNoteID) { _, id in model.holdTypedText(id != nil, for: "history-note") }
     }
 
-    /// The summary at 224 (a title, never a whole transcript) and the part this day counted toward.
+    /// The summary at 224 (a title, never a whole transcript) and the part this day counted toward. Two
+    /// views that join the caller's stack (the boards' E2/E6 layout keeps them direct children).
     @ViewBuilder
     private func summaryAndChip(_ day: Day?, reflection: Reflection?) -> some View {
-        let ax = dts.isAccessibilitySize
-        VStack(alignment: .leading, spacing: 0) {
-            CompassText(summaryText(day), style: .title)
-                .lineLimit(ax ? 5 : 3)
-                .accessibilityAddTraits(.isHeader)
-            let partID = reflection?.partID ?? day?.step?.partID
-            if let part = model.snapshot.goal?.part(partID) ?? model.snapshot.pastGoals.lazy.compactMap({ $0.part(partID) }).first {
-                // history.html E2 chip: the part this day counted toward (not a button here).
-                Chip(title: part.title, icon: CompassIcon(part.symbol), iconTint: .ink,
-                     accessibilityLabel: "Counts toward \(part.title)")
-                    .padding(.top, Space.s)
-            }
+        CompassText(summaryText(day), style: .title)
+            .lineLimit(dts.isAccessibilitySize ? 5 : 3)
+            .accessibilityAddTraits(.isHeader)
+        if let part = dayPart(day, reflection: reflection) {
+            // history.html E2 chip: the part this day counted toward (not a button here).
+            Chip(title: part.title, icon: CompassIcon(part.symbol), iconTint: .ink,
+                 accessibilityLabel: "Counts toward \(part.title)")
+                .padding(.top, Space.s)
         }
+    }
+
+    private func dayPart(_ day: Day?, reflection: Reflection?) -> GoalPart? {
+        let partID = reflection?.partID ?? day?.step?.partID
+        return model.snapshot.goal?.part(partID) ?? model.snapshot.pastGoals.lazy.compactMap({ $0.part(partID) }).first
     }
 
     private func openNote(_ day: Day?) -> Note? {
